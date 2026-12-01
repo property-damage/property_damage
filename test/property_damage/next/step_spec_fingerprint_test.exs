@@ -137,7 +137,7 @@ defmodule PropertyDamage.Next.StepSpecFingerprintTest do
     [pay, refund] =
       StepSpec.normalize([
         {Scheme.Pay, weight: 2},
-        {Scheme.Refund, weight: 3, command_opts: [max_share: 0.5]}
+        {Scheme.Refund, weight: 3}
       ])
 
     specs = [
@@ -148,6 +148,6 @@ defmodule PropertyDamage.Next.StepSpecFingerprintTest do
     assert Enum.all?(specs, &(&1.alternatives == []))
 
     assert Journal.fingerprint(specs) ==
-             "4bfc24915d57b70318faba64050fc2d9bf72ac9e5fb632d0cae12b5fce43c3c6"
+             "da1930914cf55cf8bd904cc74bf5787cdf6edc93e91fd9ec192d1572119a7cba"
   end
 end
