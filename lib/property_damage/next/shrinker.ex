@@ -5,8 +5,15 @@ defmodule PropertyDamage.Next.Shrinker do
   # to the domain it has now, and the plan is executed. A candidate is
   # adopted when it fails the same way as the plan it shrinks: the same
   # kind of reason (see `class/1`) at the same step or an earlier one. A
-  # candidate whose rebuilt plan has the steps and the schedule of the plan
-  # it shrinks is that same test case, and it is not executed.
+  # difference of events is classed by its kind (count, module or fields),
+  # not by its leaf or its events, and a failure that moves to another leaf
+  # of the same step is at the same step. A candidate whose rebuilt plan
+  # has the steps and the schedule of the plan it shrinks is that same
+  # test case, and it is not executed.
+  #
+  # Every edit works on steps, never on one leaf: the leaves of a step come
+  # and go with it, and a pick of an alternative is a member value, which
+  # pass 3 lowers toward the first offered alternative.
   #
   # The passes, repeated until a round adopts nothing or the run budget is
   # spent:
@@ -36,11 +43,32 @@ defmodule PropertyDamage.Next.Shrinker do
   #         later slots first, trying the node's children in order and
   #         descending into the first that fails;
   #   4. only after a round in which passes 2 and 3 adopted nothing: remove
-  #      each step together with the later steps whose command holds a
-  #      placeholder of it, a removal no single block can make when the
+  #      each step together with the later steps that hold a placeholder
+  #      minted by it or by one of its leaves, in their drawn command or in
+  #      a leaf's command, a removal no single block can make when the
   #      later steps would otherwise pick another step's value; the first
   #      removal adopted starts the rounds again from pass 2;
-  #   5. only after a round in which passes 2 to 4 adopted nothing: lower
+  #   5. only after a round in which passes 2 to 4 adopted nothing: lift a
+  #      child, for a failure that needs fewer levels of expansion. An
+  #      expanded node is the step or an entry below it with a leaf of the
+  #      step below it; its children are the nodes one level down. The
+  #      candidate for a node and one child drops the entries of every
+  #      node below the node and the node's own path entries, then puts
+  #      back each entry of the child or a node below it with the child's
+  #      key replaced by the node's, so the child's draws move one level
+  #      up and win over the node's own entries of the same key. Every
+  #      other entry stays. Nodes go in the order of the plan, a node
+  #      before the nodes below it, and each node's children by position.
+  #      A candidate is tried only when its rebuilt plan has fewer nodes
+  #      (the steps, and the entries below them that are a leaf or lie
+  #      above one) than the plan held: generation redraws from their
+  #      key seeds the values the child does not hold, so a lift can
+  #      rebuild a plan of the same size that still fails, and the next
+  #      round's lowering would undo the redraw and the lift apply again
+  #      until the run budget ends. A plan without alternatives has no
+  #      expanded node. The first lift adopted starts the rounds again
+  #      from pass 2;
+  #   6. only after a round in which passes 2 to 5 adopted nothing: lower
   #      pairs of values by the same amount, for a failure that needs two
   #      values to fall together, which no single edit can keep. A value is
   #      an integer entry or one recorded position of a source entry, above
@@ -150,9 +178,11 @@ defmodule PropertyDamage.Next.Shrinker do
   end
 
   # A round of single edits kept nothing: try removing steps with their
-  # dependents, then pairs, and start the rounds again if one is kept.
+  # dependents, then lifting a child, then pairs, and start the rounds
+  # again if one is kept.
   defp after_stable_round(state) do
     with {false, state} <- remove_dependents(state),
+         {false, state} <- lift(state),
          {false, state} <- lower_pairs(state) do
       state
     else
@@ -160,10 +190,11 @@ defmodule PropertyDamage.Next.Shrinker do
     end
   end
 
-  # Removes a step together with every later step whose command holds a
-  # placeholder of it. Block removal cannot make this edit when the steps
-  # lie apart: removing the step alone leaves its dependents to pick
-  # another step's value, and removing a dependent alone leaves the step.
+  # Removes a step together with every later step that holds a placeholder
+  # of it, in its drawn command or in the command of one of its leaves.
+  # Block removal cannot make this edit when the steps lie apart: removing
+  # the step alone leaves its dependents to pick another step's value, and
+  # removing a dependent alone leaves the step.
   defp remove_dependents(state) do
     steps = state.best.plan.steps
 
@@ -172,7 +203,7 @@ defmodule PropertyDamage.Next.Shrinker do
           dependents =
             for(
               later <- Enum.drop(steps, index + 1),
-              holds?(later.command, step.key),
+              depends?(later, step.key),
               do: later.key
             ),
           dependents != [],
@@ -181,13 +212,114 @@ defmodule PropertyDamage.Next.Shrinker do
     first_adopted(state, candidates, &emptied/2)
   end
 
-  # Whether `term` holds a placeholder minted by the step at `key`.
-  defp holds?(%Placeholder{step: step}, key), do: step == key
+  defp depends?(later, key),
+    do: holds?(later.command, key) or Enum.any?(later.leaves || [], &holds?(&1.command, key))
+
+  # Whether `term` holds a placeholder minted by the step at `key` or by a
+  # leaf below it.
+  defp holds?(%Placeholder{step: node}, key), do: under?(node, key)
   defp holds?(%_{} = struct, key), do: struct |> Map.from_struct() |> holds?(key)
   defp holds?(map, key) when is_map(map), do: Enum.any?(map, fn {_k, v} -> holds?(v, key) end)
   defp holds?(list, key) when is_list(list), do: Enum.any?(list, &holds?(&1, key))
   defp holds?(tuple, key) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> holds?(key)
   defp holds?(_leaf, _key), do: false
+
+  # --- The lift: a node gives its place to one of its children
+
+  # Replaces an expanded node by one of its children, moving the child's
+  # draws one level up, for a failure that needs fewer levels of expansion
+  # than the plan held. No lowering reaches this edit: a pick lowered at the
+  # node keeps the node's own level, and a child's draws stay under the
+  # child's key. A candidate is tried only when its rebuilt plan has fewer
+  # nodes than the plan held; the first adopted ends the pass.
+  defp lift(state) do
+    held = plan_size(state.best.plan)
+
+    candidates =
+      for step <- state.best.plan.steps,
+          nodes = nodes(step),
+          node <- expanded(nodes),
+          child <- children(nodes, node),
+          do: {node, child}
+
+    first_adopted(state, candidates, &lifted/2, &(plan_size(&1) < held))
+  end
+
+  # The number of nodes of a plan, its size for the lift.
+  defp plan_size(plan), do: plan.steps |> Enum.map(&length(nodes(&1))) |> Enum.sum()
+
+  # The nodes of a step: each leaf and every node above it, the step
+  # included, in the order of the plan: a node before the nodes below it,
+  # then by position. A step without leaves is its one node.
+  defp nodes(%{leaves: nil, key: key}), do: [key]
+
+  defp nodes(%{leaves: leaves, key: key}) do
+    leaves
+    |> Enum.flat_map(&lineage(&1.key, key))
+    |> Enum.uniq()
+    |> Enum.sort_by(&positions(&1, key))
+  end
+
+  # The nodes from the step `key` down to `node`, both included.
+  defp lineage(key, key), do: [key]
+  defp lineage({parent, _position} = node, key), do: lineage(parent, key) ++ [node]
+
+  # The positions from the step `key` down to `node`; sorting by them puts
+  # a node before the nodes below it.
+  defp positions(key, key), do: []
+  defp positions({parent, position}, key), do: positions(parent, key) ++ [position]
+
+  # The nodes with a child among `nodes`, in order.
+  defp expanded(nodes), do: Enum.filter(nodes, &(children(nodes, &1) != []))
+
+  # The children of `node` among `nodes`, by position.
+  defp children(nodes, node), do: for({^node, _position} = child <- nodes, do: child)
+
+  # The held journal with `node` replaced by `child`: the entries of every
+  # node below `node` and the node's own path entries go, and each entry of
+  # the child or a node below it comes back keyed one level up, winning over
+  # an entry of the node with the same key. Every other entry stays as it
+  # is, so the edit moves entries of any engine and writes none.
+  defp lifted(state, {node, child}) do
+    journal = state.best.plan.journal
+
+    kept =
+      for {key, entry} <- journal.entries,
+          not (below?(owner(key), node) or path_of?(key, node)),
+          into: %{},
+          do: {key, entry}
+
+    moved =
+      for {key, entry} <- journal.entries,
+          under?(owner(key), child),
+          into: %{},
+          do: {put_elem(key, 0, rekeyed(owner(key), child, node)), entry}
+
+    %{journal | entries: Map.merge(kept, moved)}
+  end
+
+  defp owner(key) when is_tuple(key), do: elem(key, 0)
+  defp owner(_key), do: nil
+
+  # Whether `key` is a path entry of `node`: its pick of an alternative or
+  # a shared value of the sequence it picked.
+  defp path_of?(key, node), do: owner(key) == node and elem(key, 1) == :path
+
+  # `owner`, a node at or below `child`, with the `child` prefix replaced
+  # by `node`.
+  defp rekeyed(child, child, node), do: node
+  defp rekeyed({parent, position}, child, node), do: {rekeyed(parent, child, node), position}
+
+  # Whether `inner` is `node` or a node below it.
+  defp under?(node, node), do: true
+  defp under?(inner, node), do: below?(inner, node)
+
+  # Whether `inner` is a node strictly below `node`. A node below a step is
+  # `{parent, position}`, its parent a node; a step key holds two integers.
+  defp below?({parent, position}, node) when is_tuple(parent) and is_integer(position),
+    do: under?(parent, node)
+
+  defp below?(_inner, _node), do: false
 
   defp cut_after_failure(%{best: %{step: {_lane, _slot} = step, plan: plan}} = state) do
     later = run_after(step, plan.journal)
@@ -740,11 +872,14 @@ defmodule PropertyDamage.Next.Shrinker do
     end
   end
 
-  defp first_adopted(state, candidates, edit) do
+  # Tries each candidate in order and stops at the first adopted. A
+  # candidate whose rebuilt plan `wanted?` refuses is skipped and costs no
+  # run.
+  defp first_adopted(state, candidates, edit, wanted? \\ fn _plan -> true end) do
     Enum.reduce_while(candidates, {false, state}, fn candidate, {false, state} ->
-      case state |> edit.(candidate) |> attempt(state) do
+      case state |> edit.(candidate) |> attempt(state, wanted?) do
         {true, state} -> {:halt, {true, state}}
-        {false, state} -> {:cont, {false, state}}
+        {_not_adopted, state} -> {:cont, {false, state}}
       end
     end)
   end
@@ -920,11 +1055,33 @@ defmodule PropertyDamage.Next.Shrinker do
   defp later?(_step, _best), do: true
 
   # The kind of a failure: the check that failed, the adapter's error
-  # reason (its tag when it is a tagged tuple), or the exception's module.
+  # reason (its tag when it is a tagged tuple), the exception's module, or
+  # for a difference of events the kind of the difference. The leaf and
+  # the events themselves are left out, so a smaller plan whose difference
+  # moved to another leaf, or holds other values, still fails the same way.
   defp class({:check, name, _message}), do: {:check, name}
   defp class({:adapter_error, reason}), do: {:adapter_error, error_class(reason)}
   defp class({:raise, %module{}}), do: {:raise, module}
+
+  defp class({:events_differ, _leaf_key, predicted, real}),
+    do: {:events_differ, difference(predicted, real)}
+
   defp class(other), do: other
+
+  # The kind of a difference of events, checked in the order the comparison
+  # checks: `:count` when the lengths differ, `:module` when the module at
+  # some position differs (a value that is not a struct counting as
+  # itself), else `:fields`.
+  defp difference(predicted, real) when length(predicted) != length(real), do: :count
+
+  defp difference(predicted, real) do
+    if Enum.map(predicted, &module_of/1) == Enum.map(real, &module_of/1),
+      do: :fields,
+      else: :module
+  end
+
+  defp module_of(%module{}), do: module
+  defp module_of(other), do: other
 
   defp error_class(tuple)
        when is_tuple(tuple) and tuple_size(tuple) > 0 and is_atom(elem(tuple, 0)),

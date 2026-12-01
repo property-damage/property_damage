@@ -209,12 +209,22 @@ defmodule PropertyDamage.Next do
   lowers values (an integer to its lower bound first, then by bisection; a
   member toward the first of its list; a StreamData value down its shrink
   tree), and lets generation withdraw a step whose pick is no longer
-  offered. A candidate is kept when it fails the same way: the same failed
-  check, the same adapter error (its tag, for a tagged tuple), the same
-  exception module, or for a difference of events the same reason term,
-  at the same step or an earlier one. The shrink's executions compare
-  events when the run does. The same run gives the same final plan and
-  the same number of shrink runs.
+  offered. The pick of an alternative is a member, so it lowers toward the
+  first alternative offered. The leaves of a step go with it: no edit
+  removes one leaf alone, and a step goes together with the later steps
+  that hold a value it or one of its leaves minted. When no other edit is
+  kept, the shrink lifts a child: it replaces the step, or an entry below
+  it, by one of the entries of the alternative it picked, moving that
+  entry's draws one level up, and tries the result only when the rebuilt
+  plan counts fewer steps, leaves and entries above leaves. A candidate
+  is kept when it fails the same way: the same failed check, the same
+  adapter error (its tag, for a tagged tuple), the same exception module,
+  or for a difference of events the same kind of difference (the count of
+  events, the module of an event, or its fields), at the same step or an
+  earlier one; a difference at another leaf of the same step is at the
+  same step. The shrink's executions compare events when the run does.
+  The same run gives the same final plan and the same number of shrink
+  runs.
 
   Options:
 
