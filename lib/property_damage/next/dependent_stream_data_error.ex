@@ -42,7 +42,7 @@ defmodule PropertyDamage.Next.DependentStreamDataError do
   defp returned(%{site: :assign, command: module, key: key, spec: id}),
     do:
       "#{inspect(module)}, assign #{inspect(key)} of spec #{id}: " <>
-        "the assign_from_command/3 function returned"
+        "the assigns: function returned"
 
   @type t :: %__MODULE__{
           site: PropertyDamage.Next.Engine.Dependent.site(),

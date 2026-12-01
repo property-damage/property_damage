@@ -31,9 +31,11 @@ defmodule PropertyDamage.Next.StreamDataSourceFreshVmTest do
         |> StepSpec.normalize()
         |> Enum.map(&StepSpec.assign(&1, :tenant, Gen.integer(1..3)))
         |> Enum.map(
-          &StepSpec.assign_from_command(&1, :batch, fn probe ->
-            StreamData.list_of(StreamData.integer(1..probe.count), max_length: 3)
-          end)
+          &StepSpec.merge(&1,
+            assigns: fn probe ->
+              %{batch: StreamData.list_of(StreamData.integer(1..probe.count), max_length: 3)}
+            end
+          )
         )
       end
 

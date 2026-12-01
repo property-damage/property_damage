@@ -1,6 +1,6 @@
 defmodule PropertyDamage.Next.DependentStreamDataTest do
-  # A dependent field (from/2) or a dependent assign
-  # (StepSpec.assign_from_command/3) may return a StreamData generator. PD's
+  # A dependent field (from/2) or a dependent assign (a key an `assigns:`
+  # function returns) may return a StreamData generator. PD's
   # own engine draws it, warns once per site in each call of run/1, plan/3 or
   # replay/2, and lists the site as kept. With `dependent_stream_data: :raise`
   # it raises instead. An engine that can fit such a value does neither.
@@ -35,7 +35,7 @@ defmodule PropertyDamage.Next.DependentStreamDataTest do
     def steps do
       [Base]
       |> StepSpec.normalize()
-      |> Enum.map(&StepSpec.assign_from_command(&1, :echo, fn c -> Base.stream_echo(c) end))
+      |> Enum.map(&StepSpec.merge(&1, assigns: fn c -> %{echo: Base.stream_echo(c)} end))
     end
 
     def simulator, do: F.NullSimulator
@@ -62,7 +62,7 @@ defmodule PropertyDamage.Next.DependentStreamDataTest do
     def steps do
       [F.Chain, Base]
       |> StepSpec.normalize()
-      |> Enum.map(&StepSpec.assign_from_command(&1, :echo, fn c -> echo(c) end))
+      |> Enum.map(&StepSpec.merge(&1, assigns: fn c -> %{echo: echo(c)} end))
     end
 
     defp echo(%Base{} = command), do: Base.description_echo(command)

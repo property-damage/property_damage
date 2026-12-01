@@ -29,7 +29,7 @@ defmodule PropertyDamage.Next.SutBoundaryTest do
     # A refund carries, for the ports, the payment it targets and a request id.
     def refund_assigns(%StepSpec{command: Refund} = spec) do
       spec
-      |> StepSpec.assign_from_command(:target, &target_of/1)
+      |> StepSpec.merge(assigns: fn refund -> %{target: target_of(refund)} end)
       |> StepSpec.assign(:request, PropertyDamage.mint_per_run(:uuid))
     end
 

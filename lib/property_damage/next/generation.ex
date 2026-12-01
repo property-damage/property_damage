@@ -29,7 +29,10 @@ defmodule PropertyDamage.Next.Generation do
   # `lane_steps * (yields + 1)`. Drawing it last leaves every key of the
   # prefix and of the lanes drawn as it would be without a schedule.
   #
-  # A generator that a from/2 function or a dependent assign returns, when
+  # A spec with alternatives, or one that sets `fields:`, is not drawn by this
+  # engine: generation refuses it before it draws anything.
+  #
+  # A generator that a from/2 function or an assigns: function returns, when
   # it is not a PD description, reaches the engine wrapped with its site.
   # Unless the engine says it fits such a value, the site goes on the plan's
   # kept list, or, in raise mode, generation raises at its first draw.
@@ -55,8 +58,6 @@ defmodule PropertyDamage.Next.Generation do
     StepSpec
   }
 
-  alias PropertyDamage.Next.StepSpec.FromCommand
-
   @prefix 0
 
   @doc "Builds the plan of `specs` from `journal`."
@@ -69,6 +70,7 @@ defmodule PropertyDamage.Next.Generation do
   """
   @spec trace(module(), [StepSpec.t()], Journal.t(), keyword()) :: {Plan.t(), [term()]}
   def trace(model, specs, %Journal{} = journal, opts) do
+    Enum.each(specs, &refuse_unsupported!/1)
     projection = model.command_sequence_projection()
 
     acc = %{
@@ -102,6 +104,14 @@ defmodule PropertyDamage.Next.Generation do
     }
 
     {plan, Enum.reverse(acc.drawn)}
+  end
+
+  defp refuse_unsupported!(%StepSpec{alternatives: [], fields: nil}), do: :ok
+
+  defp refuse_unsupported!(%StepSpec{command: command}) do
+    raise ArgumentError,
+          "the step for #{inspect(command)} has alternatives or sets fields:, " <>
+            "which this engine does not generate yet"
   end
 
   # --- Lanes
@@ -359,11 +369,12 @@ defmodule PropertyDamage.Next.Generation do
 
   # --- Assigns
 
+  # The assigns: functions run first, since they need only the command; the
+  # keys they return are drawn after the step's other assigns, in sorted
+  # order, and win a key the step also sets as a generator.
   defp draw_assigns(%StepSpec{assigns: assigns} = spec, command, key, acc) do
-    {from_command, plain} = Enum.split_with(assigns, &match?({_, %FromCommand{}}, &1))
-
-    plain = Enum.sort_by(plain, &elem(&1, 0))
-    from_command = Enum.sort_by(from_command, &elem(&1, 0))
+    computed = computed_assigns(spec, command)
+    plain = assigns |> Map.drop(Map.keys(computed)) |> Enum.sort_by(&elem(&1, 0))
 
     {drawn, acc} =
       Enum.reduce(plain, {%{}, acc}, fn {name, generator}, {drawn, acc} ->
@@ -371,20 +382,38 @@ defmodule PropertyDamage.Next.Generation do
         {Map.put(drawn, name, value), acc}
       end)
 
-    Enum.reduce(from_command, {drawn, acc}, fn {name, %FromCommand{fun: fun}}, {drawn, acc} ->
-      generator = fun.(command)
-
-      unless GeneratorCheck.accepted?(generator) do
-        GeneratorCheck.refuse!(
-          generator,
-          "the assign_from_command/3 function of #{inspect(name)}"
-        )
-      end
-
+    computed
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.reduce({drawn, acc}, fn {name, generator}, {drawn, acc} ->
       site = %{site: :assign, command: spec.command, key: name, spec: spec.id}
       {value, acc} = draw(acc, {key, :assigns, name}, dependent(generator, site))
       {Map.put(drawn, name, value), acc}
     end)
+  end
+
+  defp computed_assigns(%StepSpec{assign_funs: funs, command: module}, command) do
+    Enum.reduce(funs, %{}, fn fun, computed ->
+      Map.merge(computed, assigns_result!(fun.(command), module))
+    end)
+  end
+
+  defp assigns_result!(%{} = result, module) when not is_struct(result) do
+    Enum.each(result, fn {name, generator} ->
+      unless is_atom(name) and GeneratorCheck.accepted?(generator) do
+        GeneratorCheck.refuse!(
+          generator,
+          "#{inspect(module)}, the assigns: function, assign #{inspect(name)}"
+        )
+      end
+    end)
+
+    result
+  end
+
+  defp assigns_result!(other, module) do
+    raise ArgumentError,
+          "#{inspect(module)}: an assigns: function must return a plain map from assign " <>
+            "key to generator, got: #{inspect(other)}"
   end
 
   # --- Drawing one value

@@ -9,13 +9,86 @@ defmodule PropertyDamage.Next.StepSpec do
   `id` to the spec's position in the model's list, counted from 1, when it
   loads the model; a model never writes an id.
 
-  A model builds its specs with `normalize/1` from a child-style list:
+  ## Members
+
+  `steps/0` of a model returns a list of members. A member is a command
+  module, `{Module, keyword}`, or a `%StepSpec{}`. A list of commands is
+  never a member, and neither is `parent/0`. `normalize/1` turns a list of
+  members into specs:
 
       StepSpec.normalize([
         {Pay, weight: 2},
         {Refund, weight: 3, when: &Refund.possible?/1, command_opts: [max_share: 0.5]},
         RefundedTotal
       ])
+
+  In a step's keyword list PD reads `weight:`, `when:`, `fields:`,
+  `assigns:` and `command_opts:`. Any other key raises, naming the key.
+
+  ## Changing specs
+
+  `rewrite/2` is the one operation that changes specs. It gives each spec to
+  a function, which returns either a spec or a list of alternatives:
+
+      StepSpec.rewrite([Pay, Refund], fn
+        %StepSpec{command: Pay} -> [parent(), [{Authorize, []}, {Capture, []}]]
+        spec -> spec
+      end)
+
+  A returned spec replaces the given one. It may not change `when:`. The
+  spec records the function in its `history`, marked `:changed` or
+  `:unchanged`, as `transform/2` does, so a run report counts it the same
+  way.
+
+  A returned list holds the alternatives of the given spec, which stays one
+  spec: PD attaches the alternatives to it, in the order returned, in its
+  `alternatives` field. An empty list raises. An alternative is one of:
+
+    * `parent()`: the drawn command as it is;
+    * a sequence: a list of entries, run one after another;
+    * a spec other than the given one: a sequence of that one entry;
+    * any of these in a tuple `{alternative, keyword}`.
+
+  The keyword list of a sequence or of a spec takes `weight:` (default 1),
+  `when:` (a function of one argument, PD's map) and `shared:` (a map or a
+  function of PD's map). That of `parent()` takes `weight:` only. The given
+  spec raises, as an alternative and as an entry: write `parent()` for it.
+
+  An entry is a command module, `{Module, keyword}` with `fields:`, `as:` and
+  `assigns:`, a spec other than the given one, or `parent()`. An entry made
+  with `parent()` carries the command of the given spec and has
+  `parent_entry: true`. `as:` names an entry so that a later entry's
+  `fields:` function can read it. `weight:` and `when:` on an entry, and
+  `as:` on a step, raise.
+
+  `fields:` is a map from field name to generator, or a function of PD's
+  map `%{state:, parent:, shared:}`. A function of two arguments also
+  receives a map of the earlier entries of its sequence that carry `as:`.
+  `assigns:` is a map from key to generator, or a function of the drawn
+  command that returns such a map.
+
+  `merge/2` sets `fields:` and `assigns:` on a spec. `weight:`, `when:` and
+  `as:` raise there.
+
+  ## Later functions, `once/1` and `recurse/1`
+
+  A function given to a later `rewrite/2` applies to every leaf that earlier
+  functions produced, as a level of its own. When it expands a spec that also
+  runs as it is, the new alternatives sit below that spec: its `parent()`
+  alternative becomes a sequence of one `parent()` entry that carries them.
+
+  A bare function must not expand an entry that it returned, whether a new
+  draw or a `parent()` entry: that would never end, and `rewrite/2` raises.
+  Wrap the function to say what is meant. `once(fun)` applies `fun` to the
+  specs it is given only. `recurse(fun)` also applies `fun` again to the
+  entries it produced, one level at a time: each such entry holds `fun`
+  pending, and `resolve/1` applies it.
+
+  ## What is not generated yet
+
+  This engine does not generate a spec that has alternatives or sets
+  `fields:`. A model of such specs loads, and `Model.specs!/1` returns them,
+  but building a plan of it raises.
 
   Layers change specs with the verbs of this module and `transform/2`.
   A command change is recorded on the spec and applied at each draw, in the
@@ -32,11 +105,66 @@ defmodule PropertyDamage.Next.StepSpec do
     when: nil,
     command_opts: [],
     assigns: %{},
+    assign_funs: [],
     changes: [],
-    history: []
+    history: [],
+    fields: nil,
+    as: nil,
+    alternatives: [],
+    parent_entry: false,
+    pending: []
   ]
 
+  defmodule Alternative do
+    @moduledoc """
+    One way a step may run: the drawn command as it is, or a sequence of
+    entries.
+
+    `entries` is `:parent` for the alternative that runs the drawn command as
+    it is, and otherwise a list of `%PropertyDamage.Next.StepSpec{}`, one per
+    entry. PD picks among the alternatives of a step by `weight`. `when` is
+    `nil` or a function of PD's map that says whether the alternative is
+    offered. `shared` is `nil`, a map or a function of PD's map: the values
+    every entry of the sequence sees.
+    """
+
+    defstruct entries: :parent, weight: 1, when: nil, shared: nil
+
+    @type t :: %__MODULE__{
+            entries: :parent | [PropertyDamage.Next.StepSpec.t()],
+            weight: pos_integer(),
+            when: (map() -> as_boolean(term())) | nil,
+            shared: map() | (map() -> map()) | nil
+          }
+  end
+
+  defmodule Parent do
+    @moduledoc false
+    # What `parent/0` returns: the given spec, as an alternative or an entry.
+    defstruct []
+  end
+
+  defmodule Reach do
+    @moduledoc false
+    # What `once/1` and `recurse/1` return: a function and how far it reaches.
+    @enforce_keys [:fun, :mode]
+    defstruct [:fun, :mode]
+  end
+
   @type change :: {:put, atom(), term()} | {:update, (map(), term() -> map())}
+
+  @typedoc "A member of a model's `steps/0`."
+  @type member :: module() | {module(), keyword()} | t()
+
+  @typedoc """
+  An alternative a function given to `rewrite/2` returns, as an element of
+  its list.
+  """
+  @type alternative :: parent() | t() | [term()] | {parent() | t() | [term()], keyword()}
+
+  @type parent :: %Parent{}
+
+  @type reach :: %Reach{}
 
   @type t :: %__MODULE__{
           command: module(),
@@ -45,51 +173,164 @@ defmodule PropertyDamage.Next.StepSpec do
           when: (term() -> as_boolean(term())) | nil,
           command_opts: keyword(),
           assigns: %{atom() => term()},
+          assign_funs: [(struct() -> map())],
           changes: [change()],
-          history: [{function(), :changed | :unchanged}]
+          history: [{function(), :changed | :unchanged}],
+          fields: map() | function() | nil,
+          as: atom() | nil,
+          alternatives: [Alternative.t()],
+          parent_entry: boolean(),
+          pending: [{function(), :once | :recurse | :bare, :expand | :created | :self}]
         }
 
-  defmodule FromCommand do
-    @moduledoc """
-    An assign computed from the drawn command.
-
-    `PropertyDamage.Next.StepSpec.assign_from_command/3` builds it. PD
-    calls `fun` with the drawn command, after every other draw at the slot,
-    and draws the generator it returns.
-    """
-
-    @enforce_keys [:fun]
-    defstruct [:fun]
-
-    @type t :: %__MODULE__{fun: (struct() -> term())}
-  end
+  @step_keys [:weight, :when, :fields, :assigns, :command_opts]
+  @entry_keys [:fields, :as, :assigns]
+  @alternative_keys [:weight, :when, :shared]
+  @parent_keys [:weight]
+  @merge_keys [:fields, :assigns]
 
   @doc """
-  Turns a child-style list into specs.
+  Turns a list of members into specs.
 
   `Module` is `{Module, []}`. In `{Module, keyword}` the keyword list holds
-  PD's own keys, checked strictly: `weight`, `when` and `command_opts`. A
-  `%StepSpec{}` is taken as it is. A module that does not use
-  `PropertyDamage.Next.Command` is refused.
+  PD's own keys, checked strictly: `weight`, `when`, `fields`, `assigns` and
+  `command_opts`. A `%StepSpec{}` is taken as it is. A module that does not
+  use `PropertyDamage.Next.Command` is refused, and so is a list of
+  commands or `parent/0`.
   """
-  @spec normalize([module() | {module(), keyword()} | t()]) :: [t()]
+  @spec normalize([member()]) :: [t()]
   def normalize(entries) when is_list(entries), do: Enum.map(entries, &new/1)
 
   defp new(%__MODULE__{} = spec), do: spec
+
+  defp new(%Parent{}) do
+    raise ArgumentError,
+          "parent() is not a step: it stands for the spec a function given to " <>
+            "StepSpec.rewrite/2 received, inside the list that function returns"
+  end
+
   defp new(module) when is_atom(module), do: new({module, []})
 
-  defp new({module, keyword}) when is_atom(module) and is_list(keyword) do
-    keyword = Keyword.validate!(keyword, weight: 1, when: nil, command_opts: [])
-    weight!(keyword[:weight])
-    when!(keyword[:when])
-    command_opts!(keyword[:command_opts])
-    struct!(__MODULE__, [command: command_module!(module)] ++ keyword)
-  end
+  defp new({module, keyword}) when is_atom(module) and is_list(keyword),
+    do: build(module, keyword, @step_keys, "a step")
 
   defp new(other) do
     raise ArgumentError,
           "a step entry is a command module, {module, keyword} or a %StepSpec{}, got: " <>
             inspect(other)
+  end
+
+  defp build(module, keyword, legal, place) do
+    keyword = keys!(keyword, legal, place)
+
+    %__MODULE__{
+      command: command_module!(module),
+      weight: weight!(Keyword.get(keyword, :weight, 1), "a step's"),
+      when: when!(Keyword.get(keyword, :when)),
+      command_opts: command_opts!(Keyword.get(keyword, :command_opts, [])),
+      as: as!(Keyword.get(keyword, :as))
+    }
+    |> put_fields(keyword[:fields])
+    |> put_assigns(keyword[:assigns])
+  end
+
+  # --- Values of fields: and assigns:
+
+  @doc """
+  Sets `fields:` and `assigns:` on `spec`.
+
+  `fields:` is a map from field name to generator, or a function of PD's
+  map, or of PD's map and the earlier named entries. A map merges into a
+  map the spec already has; any other value replaces the earlier one.
+  `assigns:` is a map from key to generator, checked as `assign/3` checks
+  each, or a function of the drawn command that returns such a map. A map
+  sets its keys. A function adds to the functions the spec already has: at
+  a draw PD calls each in order, and the later one wins a key they share.
+  Any other key raises, naming `merge/2`.
+  """
+  @spec merge(t(), keyword()) :: t()
+  def merge(%__MODULE__{} = spec, keyword) do
+    keyword = keys!(keyword, @merge_keys, "StepSpec.merge/2")
+    spec |> put_fields(keyword[:fields]) |> put_assigns(keyword[:assigns])
+  end
+
+  defp put_fields(spec, nil), do: spec
+
+  defp put_fields(%__MODULE__{} = spec, value) do
+    %{spec | fields: combine_fields(spec.fields, fields!(value))}
+  end
+
+  defp combine_fields(%{} = earlier, %{} = later), do: Map.merge(earlier, later)
+  defp combine_fields(_earlier, later), do: later
+
+  defp fields!(value) when is_map(value) and not is_struct(value), do: value
+  defp fields!(value) when is_function(value, 1) or is_function(value, 2), do: value
+
+  defp fields!(other) do
+    raise ArgumentError,
+          "fields: is a map from field name to generator, or a function of one or two " <>
+            "arguments, got: #{inspect(other)}"
+  end
+
+  defp put_assigns(spec, nil), do: spec
+
+  defp put_assigns(spec, value) when is_map(value) and not is_struct(value) do
+    Enum.reduce(value, spec, fn
+      {key, generator}, acc when is_atom(key) ->
+        assign(acc, key, generator)
+
+      {key, _generator}, _acc ->
+        raise ArgumentError,
+              "assigns: names each assign with an atom, got the key: #{inspect(key)}"
+    end)
+  end
+
+  defp put_assigns(spec, value) when is_function(value, 1),
+    do: %{spec | assign_funs: spec.assign_funs ++ [value]}
+
+  defp put_assigns(_spec, other) do
+    raise ArgumentError,
+          "assigns: is a map from key to generator, or a function of the drawn command, " <>
+            "got: #{inspect(other)}"
+  end
+
+  defp shared!(nil), do: nil
+  defp shared!(value) when is_map(value) and not is_struct(value), do: value
+  defp shared!(value) when is_function(value, 1), do: value
+
+  defp shared!(other) do
+    raise ArgumentError,
+          "shared: is a map or a function of PD's map, got: #{inspect(other)}"
+  end
+
+  defp alternative_when!(nil), do: nil
+  defp alternative_when!(fun) when is_function(fun, 1), do: fun
+
+  defp alternative_when!(other) do
+    raise ArgumentError,
+          "an alternative's when: is a function of one argument, PD's map, got: #{inspect(other)}"
+  end
+
+  defp as!(nil), do: nil
+  defp as!(name) when is_atom(name) and name not in [true, false], do: name
+
+  defp as!(other),
+    do: raise(ArgumentError, "as: names an entry with an atom, got: #{inspect(other)}")
+
+  defp keys!(keyword, legal, place) do
+    unless Keyword.keyword?(keyword) do
+      raise ArgumentError, "the options of #{place} are a keyword list, got: #{inspect(keyword)}"
+    end
+
+    case Enum.find(keyword, fn {key, _value} -> key not in legal end) do
+      nil ->
+        keyword
+
+      {key, _value} ->
+        raise ArgumentError,
+              "#{key}: is not a key of #{place}; it takes " <>
+                Enum.map_join(legal, ", ", &"#{&1}:")
+    end
   end
 
   # --- Assigns: data for the ports, one key per call.
@@ -111,17 +352,6 @@ defmodule PropertyDamage.Next.StepSpec do
   @spec merge_assigns(t(), keyword()) :: t()
   def merge_assigns(%__MODULE__{} = spec, keyword) when is_list(keyword),
     do: Enum.reduce(keyword, spec, fn {key, generator}, acc -> assign(acc, key, generator) end)
-
-  @doc """
-  Sets the assign `key` to a function of the drawn command.
-
-  `fun` receives the drawn command and nothing else, and returns a
-  generator. PD calls it at every draw, after every other draw at the slot.
-  """
-  @spec assign_from_command(t(), atom(), (struct() -> term())) :: t()
-  def assign_from_command(%__MODULE__{} = spec, key, fun)
-      when is_atom(key) and is_function(fun, 1),
-      do: %{spec | assigns: Map.put(spec.assigns, key, %FromCommand{fun: fun})}
 
   # --- The command: changes recorded now, applied at each draw.
 
@@ -188,16 +418,23 @@ defmodule PropertyDamage.Next.StepSpec do
     Enum.each(specs, &spec!(&1, "the input of StepSpec.transform/2"))
 
     Enum.map(specs, fn spec ->
-      spec |> fun.() |> spec!(fun) |> keeps_when!(spec, fun) |> note_layer(spec, fun)
+      spec |> fun.() |> spec!(fun) |> keeps_when!(spec, fun, :transform) |> note_layer(spec, fun)
     end)
   end
 
-  defp keeps_when!(%__MODULE__{when: kept} = result, %__MODULE__{when: kept}, _fun), do: result
+  defp keeps_when!(%__MODULE__{when: kept} = result, %__MODULE__{when: kept}, _fun, _caller),
+    do: result
 
-  defp keeps_when!(%__MODULE__{}, %__MODULE__{command: command}, fun) do
+  defp keeps_when!(%__MODULE__{}, %__MODULE__{command: command}, fun, :transform) do
     raise ArgumentError,
           "the layer #{inspect(fun)} given to StepSpec.transform/2 changed the when: of the " <>
             "spec for #{inspect(command)}; a layer never changes when:"
+  end
+
+  defp keeps_when!(%__MODULE__{}, %__MODULE__{command: command}, fun, :rewrite) do
+    raise ArgumentError,
+          "the function #{inspect(fun)} given to StepSpec.rewrite/2 changed the when: of the " <>
+            "spec for #{inspect(command)}; a function never changes when:"
   end
 
   defp note_layer(result, original, fun) do
@@ -206,6 +443,250 @@ defmodule PropertyDamage.Next.StepSpec do
   end
 
   defp unchanged?(result, original), do: %{result | history: []} == %{original | history: []}
+
+  # --- Rewriting
+
+  @doc """
+  Stands for the spec a function given to `rewrite/2` received, inside the
+  list that function returns.
+
+  As an alternative it is the drawn command as it is. As an entry of a
+  sequence it sends the drawn command, which carries the command of the
+  given spec. `{parent(), weight: n}` weighs the alternative.
+  """
+  @spec parent() :: parent()
+  def parent, do: %Parent{}
+
+  @doc """
+  Wraps `fun` so that `rewrite/2` applies it only to the specs it is given.
+
+  The entries `fun` returns are left as they are. Use it for a function that
+  would expand an entry of its own result: a bare function raises there.
+  """
+  @spec once((t() -> t() | [alternative()])) :: reach()
+  def once(fun) when is_function(fun, 1), do: %Reach{fun: fun, mode: :once}
+
+  @doc """
+  Wraps `fun` so that `rewrite/2` also applies it to the entries it produced,
+  one level at a time.
+
+  Each entry holds `fun` pending, and `resolve/1` applies it. Use it for a
+  function that expands its own entries, such as a refund that splits into
+  refunds that may split again.
+  """
+  @spec recurse((t() -> t() | [alternative()])) :: reach()
+  def recurse(fun) when is_function(fun, 1), do: %Reach{fun: fun, mode: :recurse}
+
+  @doc """
+  Changes the specs of `members` with `fun`, and returns them.
+
+  `members` is a list of members, taken as `normalize/1` takes it. `fun`
+  receives each spec and returns a spec or a non-empty list of
+  alternatives, and may be wrapped with `once/1` or `recurse/1`. See the
+  module documentation for the alternatives a list may hold.
+
+  A returned spec replaces the given one and may not change `when:`. A
+  returned list leaves the given spec in place and attaches the
+  alternatives to it. Where a spec already has alternatives, `fun` applies
+  to each of its entries, and to the spec itself if one of its alternatives
+  is `parent()`. A list returned there sits below that alternative.
+
+  A bare `fun` that would expand an entry of its own result raises,
+  naming `once/1` and `recurse/1`. Every error is an `ArgumentError`.
+  """
+  @spec rewrite([member()], (t() -> t() | [alternative()]) | reach()) :: [t()]
+  def rewrite(members, %Reach{fun: fun, mode: mode}) when is_list(members),
+    do: members |> normalize() |> Enum.map(&visit(&1, fun, mode))
+
+  def rewrite(members, fun) when is_list(members) and is_function(fun, 1),
+    do: members |> normalize() |> Enum.map(&visit(&1, fun, :bare))
+
+  @doc false
+  # Applies the function an entry holds pending, one level, and the later
+  # functions recorded after it. An entry with nothing pending comes back as
+  # it is.
+  @spec resolve(t()) :: t()
+  def resolve(%__MODULE__{pending: []} = spec), do: spec
+
+  def resolve(%__MODULE__{pending: [{fun, mode, :expand} | later]} = spec) do
+    resolved = visit(%{spec | pending: []}, fun, mode)
+
+    Enum.reduce(later, resolved, fn
+      {later_fun, later_mode, :created}, acc -> visit_entries(acc, later_fun, later_mode)
+      {later_fun, later_mode, :self}, acc -> visit(acc, later_fun, later_mode)
+    end)
+  end
+
+  # A spec with nothing attached: a leaf that `fun` may change or expand.
+  defp visit(%__MODULE__{alternatives: [], pending: []} = spec, fun, mode) do
+    case apply_fun(spec, fun) do
+      {:spec, result} -> result
+      {:list, list} -> expand(spec, list, fun, mode)
+    end
+  end
+
+  # An entry that holds a function pending: it is a leaf now and has
+  # alternatives once resolved. A change `fun` makes to it is made now, and
+  # `fun` reaches the entries the resolution creates. An expansion `fun`
+  # makes is checked now and made once the entry is resolved.
+  defp visit(%__MODULE__{alternatives: [], pending: pending} = spec, fun, mode) do
+    bare = %{spec | pending: []}
+
+    case apply_fun(bare, fun) do
+      {:spec, result} ->
+        %{result | pending: pending ++ [{fun, mode, :created}]}
+
+      {:list, list} ->
+        expand(bare, list, fun, mode)
+        %{spec | pending: pending ++ [{fun, mode, :self}]}
+    end
+  end
+
+  defp visit(%__MODULE__{} = spec, fun, mode) do
+    spec |> visit_entries(fun, mode) |> apply_to_self(fun, mode)
+  end
+
+  defp visit_entries(%__MODULE__{alternatives: alternatives} = spec, fun, mode) do
+    %{spec | alternatives: Enum.map(alternatives, &visit_sequence(&1, fun, mode))}
+  end
+
+  defp visit_sequence(%Alternative{entries: :parent} = alternative, _fun, _mode), do: alternative
+
+  defp visit_sequence(%Alternative{entries: entries} = alternative, fun, mode),
+    do: %{alternative | entries: Enum.map(entries, &visit(&1, fun, mode))}
+
+  # A spec that runs as it is among its alternatives is a leaf as well.
+  defp apply_to_self(%__MODULE__{alternatives: alternatives} = spec, fun, mode) do
+    if Enum.any?(alternatives, &(&1.entries == :parent)) do
+      bare = %{spec | alternatives: [], pending: []}
+
+      case apply_fun(bare, fun) do
+        {:spec, result} -> %{result | alternatives: alternatives}
+        {:list, list} -> expand_below(spec, bare, list, fun, mode)
+      end
+    else
+      spec
+    end
+  end
+
+  # The list expands the spec that runs as it is, so its alternatives go one
+  # level down: the `parent()` alternative becomes a sequence of one entry,
+  # a copy of the spec that carries them. The alternative keeps its weight.
+  defp expand_below(spec, bare, list, fun, mode) do
+    nested = %{expand(bare, list, fun, mode) | parent_entry: true}
+
+    alternatives =
+      Enum.map(spec.alternatives, fn
+        %Alternative{entries: :parent} = alternative -> %{alternative | entries: [nested]}
+        alternative -> alternative
+      end)
+
+    %{spec | alternatives: alternatives}
+  end
+
+  defp apply_fun(spec, fun) do
+    case fun.(spec) do
+      %__MODULE__{} = result ->
+        {:spec, result |> keeps_when!(spec, fun, :rewrite) |> note_layer(spec, fun)}
+
+      [] ->
+        raise ArgumentError,
+              "the function #{inspect(fun)} given to StepSpec.rewrite/2 returned an empty list " <>
+                "for #{inspect(spec.command)}; return the spec, or a list that holds at least " <>
+                "one alternative"
+
+      [_ | _] = list ->
+        {:list, list}
+
+      other ->
+        raise ArgumentError,
+              "the function #{inspect(fun)} given to StepSpec.rewrite/2 returned " <>
+                "#{inspect(other)}, not a %StepSpec{} or a list of alternatives"
+    end
+  end
+
+  defp expand(%__MODULE__{} = spec, list, fun, mode) do
+    pending = if mode == :recurse, do: [{fun, :recurse, :expand}], else: []
+    alternatives = Enum.map(list, &alternative!(&1, spec, pending))
+    if mode == :bare, do: refuse_expansion!(alternatives, fun)
+    %{spec | alternatives: alternatives}
+  end
+
+  # A bare function that would expand an entry it returned never stops
+  # unless the model says how far it reaches.
+  defp refuse_expansion!(alternatives, fun) do
+    for %Alternative{entries: [_ | _] = entries} <- alternatives, entry <- entries do
+      if is_list(fun.(entry)) do
+        raise ArgumentError,
+              "the function #{inspect(fun)} given to StepSpec.rewrite/2 would expand " <>
+                "an entry it returned, for #{inspect(entry.command)}; write recurse(fun) to " <>
+                "expand each level of entries, or once(fun) to expand only the specs it is given"
+      end
+    end
+
+    :ok
+  end
+
+  defp alternative!(%Parent{}, _spec, _pending), do: %Alternative{entries: :parent}
+
+  defp alternative!({%Parent{}, keyword}, _spec, _pending) do
+    keyword = keys!(keyword, @parent_keys, "a parent() alternative")
+    weight = weight!(Keyword.get(keyword, :weight, 1), "an alternative's")
+    %Alternative{entries: :parent, weight: weight}
+  end
+
+  defp alternative!(%__MODULE__{} = given, given, _pending), do: given!()
+  defp alternative!({%__MODULE__{} = given, _keyword}, given, _pending), do: given!()
+
+  defp alternative!(%__MODULE__{} = other, spec, pending),
+    do: alternative!({[other], []}, spec, pending)
+
+  defp alternative!({%__MODULE__{} = other, keyword}, spec, pending) when is_list(keyword),
+    do: alternative!({[other], keyword}, spec, pending)
+
+  defp alternative!([_ | _] = entries, spec, pending),
+    do: alternative!({entries, []}, spec, pending)
+
+  defp alternative!({[_ | _] = entries, keyword}, spec, pending) when is_list(keyword) do
+    keyword = keys!(keyword, @alternative_keys, "an alternative")
+
+    %Alternative{
+      entries: Enum.map(entries, &(&1 |> entry!(spec) |> hold(pending))),
+      weight: weight!(Keyword.get(keyword, :weight, 1), "an alternative's"),
+      when: alternative_when!(keyword[:when]),
+      shared: shared!(keyword[:shared])
+    }
+  end
+
+  defp alternative!(other, spec, _pending) do
+    raise ArgumentError,
+          "an alternative for #{inspect(spec.command)} is parent(), a spec, or a non-empty " <>
+            "list of entries, each alone or with a keyword list, got: #{inspect(other)}"
+  end
+
+  defp hold(%__MODULE__{} = entry, pending), do: %{entry | pending: entry.pending ++ pending}
+
+  defp entry!(%Parent{}, spec), do: %__MODULE__{command: spec.command, parent_entry: true}
+  defp entry!(%__MODULE__{} = given, given), do: given!()
+  defp entry!(%__MODULE__{} = other, _spec), do: other
+
+  defp entry!(module, _spec) when is_atom(module),
+    do: build(module, [], @entry_keys, "an entry of a sequence")
+
+  defp entry!({module, keyword}, _spec) when is_atom(module) and is_list(keyword),
+    do: build(module, keyword, @entry_keys, "an entry of a sequence")
+
+  defp entry!(other, spec) do
+    raise ArgumentError,
+          "an entry for #{inspect(spec.command)} is a command module, {module, keyword}, " <>
+            "parent() or a spec, got: #{inspect(other)}"
+  end
+
+  defp given! do
+    raise ArgumentError,
+          "a function given to StepSpec.rewrite/2 returned the spec it received as an " <>
+            "alternative or an entry; write parent() to keep it as it is"
+  end
 
   # --- Checks
 
@@ -244,10 +725,10 @@ defmodule PropertyDamage.Next.StepSpec do
     if GeneratorCheck.accepted?(value), do: value, else: GeneratorCheck.refuse!(value, where)
   end
 
-  defp weight!(weight) when is_integer(weight) and weight > 0, do: weight
+  defp weight!(weight, _owner) when is_integer(weight) and weight > 0, do: weight
 
-  defp weight!(other),
-    do: raise(ArgumentError, "a step's weight is a positive integer, got: #{inspect(other)}")
+  defp weight!(other, owner),
+    do: raise(ArgumentError, "#{owner} weight is a positive integer, got: #{inspect(other)}")
 
   defp when!(nil), do: nil
   defp when!(fun) when is_function(fun, 1), do: fun

@@ -114,9 +114,12 @@ defmodule PropertyDamage.Next.StepSpecTest do
       assert Map.keys(spec.assigns) |> Enum.sort() == [:note, :tag]
     end
 
-    test "assign_from_command/3 records a function of the drawn command" do
-      spec = StepSpec.assign_from_command(pay_spec(), :echo, &Layers.echo_amount/1)
-      assert %StepSpec.FromCommand{} = spec.assigns.echo
+    test "an assigns: function in merge/2 records a function of the drawn command" do
+      echo = fn command -> %{echo: Layers.echo_amount(command)} end
+      spec = StepSpec.merge(pay_spec(), assigns: echo)
+
+      assert spec.assign_funs == [echo]
+      assert spec.assigns == %{}
     end
   end
 
