@@ -8,12 +8,9 @@ defmodule PropertyDamage.Next.Step do
   `{1, slot}` or `{2, slot}`. The step is PD's own: the ports receive the command and
   the assigns, never the step.
 
-  `path` is `nil` unless the model lists the step's command module in
-  `expansions/0` (see `PropertyDamage.Next.Model`). For a listed module it
-  is `{index, commands}`: the index of the path PD picked among those the
-  paths function returned, and the commands of that path, which the variant
-  execution runs in place of the step's command. The plain path is
-  `{0, [command]}`.
+  `path` is `nil`, the default, or `{index, commands}`: the index of a
+  pick among alternative ways to run the command, and the commands of that
+  alternative. Generation does not set it, and execution ignores it.
   """
 
   @enforce_keys [:key, :spec_id, :command]

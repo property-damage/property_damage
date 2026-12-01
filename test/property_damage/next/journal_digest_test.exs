@@ -1,10 +1,9 @@
-defmodule PropertyDamage.Next.PathJournalDigestTest do
-  # A journal of a model that states no paths is byte-identical to one
-  # saved before paths existed. The digests below were computed in a fresh
-  # OS process (`mix run`) on code without paths, from plans of existing
-  # fixture models: the scheme model on four seeds, and the scheme model
-  # with two assigns on two seeds. A plan journal with one extra entry, or
-  # one changed entry, gives a different digest.
+defmodule PropertyDamage.Next.JournalDigestTest do
+  # The bytes of a saved journal are pinned. The digests below were computed
+  # in a fresh OS process (`mix run`) from plans of fixture models: the
+  # scheme model on four seeds, and the scheme model with two assigns on two
+  # seeds. A plan journal with one extra entry, or one changed entry, gives
+  # a different digest.
   use ExUnit.Case, async: true
 
   alias PropertyDamage.Next
@@ -29,7 +28,7 @@ defmodule PropertyDamage.Next.PathJournalDigestTest do
   end
 
   for {model, seed, expected} <- @digests do
-    test "#{inspect(model)} on seed #{seed} saves the same bytes as before paths existed" do
+    test "#{inspect(model)} on seed #{seed} saves the pinned bytes" do
       journal = Next.plan(unquote(model), unquote(seed), max_steps: 20).journal
 
       assert digest(journal) == unquote(expected)

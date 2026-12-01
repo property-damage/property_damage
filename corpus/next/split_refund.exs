@@ -1,28 +1,13 @@
 # A refund of a payment that already had a refund is credited one unit short,
-# so a refund split in two credits less than the same refund made once. No
-# check on one execution sees it: the model compares the balances the scheme
-# reported between a run of each plan with every refund whole and a run with
-# some refunds split. The smallest failing plan pays 2, then refunds 2 as a
-# refund of 1 followed by a refund of 1.
+# so a refund split in two credits less than the same refund made once. The
+# system seeds this bug as `:split_refund`. Only a model that runs a refund
+# both whole and split, and compares the two, can see it.
+#
+# Skipped: the entry compared two command paths of one target, and the new
+# engine no longer runs a second execution of a plan. The entry returns when
+# the model states its alternatives another way.
 %PropertyDamage.Corpus.Entry{
   name: "split_refund",
-  engine: PropertyDamage.Corpus.Engine.Next,
-  system: Corpus.Scheme,
-  bug: :split_refund,
-  model: Corpus.Next.Scheme.SplitModel,
-  adapter: Corpus.Next.Scheme.Adapter,
-  minimum: [
-    %{command: :pay, amount: 2},
-    %{
-      command: :refund,
-      payment_id: :id,
-      amount: 2,
-      path: [
-        %{command: :refund, payment_id: :id, amount: 1},
-        %{command: :refund, payment_id: :id, amount: 1}
-      ]
-    }
-  ],
-  compare: :ignore_ids,
-  max_commands: 8
+  skip:
+    "it compared two command paths of one target, and the engine no longer runs a second execution of a plan; it returns when the model states its alternatives another way"
 }
