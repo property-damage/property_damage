@@ -67,14 +67,14 @@ defmodule PropertyDamage.Next.GenerationTest do
     def steps, do: StepSpec.transform(Model.steps(), &Shaping.with_assigns/1)
   end
 
-  defmodule MergedOptsModel do
+  defmodule MergedFieldsModel do
     @moduledoc false
     use PropertyDamage.Next.Model
 
     def steps do
-      [{F.OptsEcho, command_opts: [a: 1]}]
+      [{F.FieldsEcho, fields: %{a: 1}}]
       |> StepSpec.normalize()
-      |> Enum.map(&StepSpec.merge_command_opts(&1, b: 2))
+      |> Enum.map(&StepSpec.merge(&1, fields: %{b: 2}))
     end
 
     def simulator, do: F.NullSimulator
@@ -244,15 +244,15 @@ defmodule PropertyDamage.Next.GenerationTest do
   end
 
   describe "generator/2" do
-    test "receives the spec's command options" do
-      for %Step{command: echo} <- Next.plan(F.OptsModel, 1, max_steps: 3).steps do
-        assert echo.seen == [max_share: 0.25]
+    test "receives the fields the step wrote" do
+      for %Step{command: echo} <- Next.plan(F.FieldsModel, 1, max_steps: 3).steps do
+        assert echo.seen == %{a: 1}
       end
     end
 
-    test "receives the options merge_command_opts/2 wrote" do
-      for %Step{command: echo} <- Next.plan(MergedOptsModel, 1, max_steps: 3).steps do
-        assert Enum.sort(echo.seen) == [a: 1, b: 2]
+    test "receives the fields merge/2 wrote" do
+      for %Step{command: echo} <- Next.plan(MergedFieldsModel, 1, max_steps: 3).steps do
+        assert echo.seen == %{a: 1, b: 2}
       end
     end
 
@@ -285,20 +285,24 @@ defmodule PropertyDamage.Next.GenerationTest do
   end
 
   describe "values in a generator map" do
-    test "a number or a bare range raises ArgumentError at the first draw, naming module and field" do
-      for {model, command} <- [
-            {F.NumberFieldModel, F.NumberField},
-            {F.RangeFieldModel, F.RangeField}
-          ] do
-        assert [%StepSpec{}] = model.steps()
+    test "a number is the field's value as it is, and draws nothing" do
+      plan = Next.plan(F.NumberFieldModel, 1, max_steps: 2)
 
-        error = Terms.raised(fn -> Next.plan(model, 1, max_steps: 2) end)
-
-        assert %ArgumentError{} = error
-        assert Exception.message(error) =~ inspect(command)
-        assert Exception.message(error) =~ ":amount"
-        assert Exception.message(error) =~ "constant"
+      for %Step{key: key, command: command} <- plan.steps do
+        assert command == %F.NumberField{amount: 5}
+        refute Map.has_key?(plan.journal.entries, {key, :command, :amount})
       end
+    end
+
+    test "a bare range raises ArgumentError at the first draw, naming module and field" do
+      assert [%StepSpec{}] = F.RangeFieldModel.steps()
+
+      error = Terms.raised(fn -> Next.plan(F.RangeFieldModel, 1, max_steps: 2) end)
+
+      assert %ArgumentError{} = error
+      assert Exception.message(error) =~ inspect(F.RangeField)
+      assert Exception.message(error) =~ ":amount"
+      assert Exception.message(error) =~ "constant"
     end
   end
 

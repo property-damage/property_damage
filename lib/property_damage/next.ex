@@ -229,6 +229,11 @@ defmodule PropertyDamage.Next do
   yet; it runs `@check every: N` and `@check every: CommandModule`. Any
   `@compare` raises: this engine runs each plan once, so it has nothing to
   compare.
+
+  Raises `ArgumentError`, naming the command, for a model with a step
+  whose spec has alternatives (see `PropertyDamage.Next.StepSpec`), before
+  the adapter is set up: this engine generates such a step but does not
+  execute it yet. `plan/3` builds its plans.
   """
   @spec run(keyword()) :: {:ok, Report.t()} | {:error, Failure.t()}
   def run(opts) do
@@ -244,6 +249,7 @@ defmodule PropertyDamage.Next do
     mode!(opts[:dependent_stream_data])
     never_drawn!(opts[:never_drawn])
     specs = Model.specs!(model)
+    executable!(specs)
     ignored = ignored!(opts[:ignored_assigns], specs)
     projections = Checks.load!(model)
     table = AssignCounts.new()
@@ -455,6 +461,10 @@ defmodule PropertyDamage.Next do
   equal what the journal recorded, or `ArgumentError` is raised. The
   replay runs the journal's schedule, so a deterministic adapter replays a
   two-lane plan in the same interleaving.
+
+  A model with a step whose spec has alternatives raises `ArgumentError`,
+  naming the command, after the fingerprint check and before the adapter
+  is set up, as for `run/1`.
   """
   @spec replay(Journal.t() | binary(), keyword()) ::
           {:ok, %{plans: 1, kept: [map()]}} | {:error, Failure.t()}
@@ -478,6 +488,7 @@ defmodule PropertyDamage.Next do
     specs = Model.specs!(model)
     ignored = ignored!(validated[:ignored_assigns], specs)
     plan = build(model, specs, journal, plan_opts)
+    executable!(specs)
     kept = warn(plan.kept, [])
     projections = Checks.load!(model)
     execution_opts = [ignored: ignored]
@@ -489,6 +500,21 @@ defmodule PropertyDamage.Next do
       {:error, step, reason} ->
         found = %{plan: plan, step: step, reason: reason}
         {:error, %{failure(found, 1, found, 0, 0) | kept: kept}}
+    end
+  end
+
+  # A step whose spec has alternatives is generated but not executed yet, so
+  # a model with one is refused before the adapter is set up.
+  defp executable!(specs) do
+    case Enum.find(specs, &(&1.alternatives != [])) do
+      nil ->
+        :ok
+
+      spec ->
+        raise ArgumentError,
+              "the step for #{inspect(spec.command)} has alternatives, and run/1 and " <>
+                "replay/2 do not execute a step with alternatives yet; plan/3 builds " <>
+                "its plans"
     end
   end
 

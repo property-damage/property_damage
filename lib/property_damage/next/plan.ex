@@ -28,12 +28,24 @@ defmodule PropertyDamage.Next.Plan do
   `eligible` lists the ids of the specs whose `when:` held at some slot the
   build evaluated, in id order. With the ids of `steps` it tells a spec
   that was never offered from one that was offered and never picked.
+
+  `predicted` maps the key of each command the plan would send to the
+  events the simulator predicted for it, placeholders included: the key of
+  each leaf of a step with leaves (see `PropertyDamage.Next.Step`), and the
+  step's own key for a step without. Its keys are the leaf keys of the
+  plan.
   """
 
   alias PropertyDamage.Next.{Engine.Dependent, Journal, Step}
 
   @enforce_keys [:journal]
-  defstruct steps: [], journal: nil, withdrawn: [], kept: [], eligible: [], schedule: %{}
+  defstruct steps: [],
+            journal: nil,
+            withdrawn: [],
+            kept: [],
+            eligible: [],
+            schedule: %{},
+            predicted: %{}
 
   @type t :: %__MODULE__{
           steps: [Step.t()],
@@ -41,6 +53,7 @@ defmodule PropertyDamage.Next.Plan do
           withdrawn: [%{key: term(), command: module()}],
           kept: [Dependent.site()],
           eligible: [pos_integer()],
-          schedule: %{{1, pos_integer()} => [non_neg_integer()]}
+          schedule: %{{1, pos_integer()} => [non_neg_integer()]},
+          predicted: %{term() => [struct()]}
         }
 end

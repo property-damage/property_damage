@@ -54,8 +54,8 @@ end
 
 defmodule PropertyDamage.Next.Test.Scheme.Refund do
   @moduledoc false
-  # A refund stays below its payment's amount; how far below is the option
-  # `:max_share`, which a model or a layer sets.
+  # A refund stays below its payment's amount; how far below is the share
+  # that a model or a layer sets with `max_share/1`.
   use PropertyDamage.Next.Command
 
   defstruct [:payment, :amount, :idempotency_key]
@@ -63,16 +63,22 @@ defmodule PropertyDamage.Next.Test.Scheme.Refund do
   # The model's `when:`: a refund is offered only if this holds.
   def possible?(state), do: refundable(state) != []
 
-  def generator(state, opts) do
-    share = Keyword.get(opts, :max_share, 1.0)
-
-    %{
-      payment: member_of(refundable(state)),
-      amount:
-        from(:payment, fn p -> integer(1..upper_bound(state.payments[p].amount, share)) end),
-      idempotency_key: mint_per_run(:uuid)
-    }
+  def generator(state, fields) do
+    Map.merge(
+      %{
+        payment: member_of(refundable(state)),
+        amount: amount_up_to(state, 1.0),
+        idempotency_key: mint_per_run(:uuid)
+      },
+      fields
+    )
   end
+
+  @doc "A `fields:` function: refunds of at most `share` of their payment."
+  def max_share(share), do: fn %{state: state} -> %{amount: amount_up_to(state, share)} end
+
+  defp amount_up_to(state, share),
+    do: from(:payment, fn p -> integer(1..upper_bound(state.payments[p].amount, share)) end)
 
   @doc "Strictly below the payment's amount, and at least 1."
   def upper_bound(amount, share),
@@ -309,7 +315,7 @@ defmodule PropertyDamage.Next.Test.Scheme.Model do
   def steps do
     [
       {Pay, weight: 2},
-      {Refund, weight: 3, when: &Refund.possible?/1, command_opts: [max_share: 0.5]},
+      {Refund, weight: 3, when: &Refund.possible?/1, fields: Refund.max_share(0.5)},
       {RefundedTotal, when: &Refund.possible?/1}
     ]
     |> StepSpec.normalize()

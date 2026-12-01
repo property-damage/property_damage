@@ -14,9 +14,27 @@ defmodule PropertyDamage.Next.Generation do
   # simulator predicts the command's events and the command-sequence
   # projection folds them into the state the next slot reads.
   #
+  # A spec with alternatives is a node: after its own draws, it picks one
+  # offered alternative by weight, an engine draw under `{node, :path}`,
+  # draws the sequence's shared values under `{node, :path, name}` in name
+  # order, and runs each entry in order as a node of its own, keyed
+  # `{node, position}`, depth first. A node that picks parent(), and an
+  # entry with no alternatives, is a leaf: it is simulated and folded right
+  # away, under its own key, so a later entry reads the state after it. A
+  # parent() entry sends its node's drawn command and draws nothing. Each
+  # leaf carries the assigns of the nodes above it, merged from the step
+  # down. An entry is resolved (`StepSpec.resolve/1`) before it is drawn, one
+  # level at a time, and an expansion deeper than 32 levels below the step
+  # raises.
+  #
   # Keys: the step is `{lane, slot}`, with lane 0 for a one-lane plan and
   # slots counted from 1. A draw is `{step, :pick}`,
-  # `{step, :command, field}` or `{step, :assigns, key}`.
+  # `{node, :command, field}`, `{node, :assigns, key}`, `{node, :path}` or
+  # `{node, :path, name}`, where a node is the step or an entry below it.
+  #
+  # The command module's generator gets the fields the spec writes as they
+  # are, and a plain value in the map it returns is used as it is, with no
+  # draw and no entry.
   #
   # With two lanes, the prefix is lane 0's `max_steps` slots, built as a
   # one-lane plan is. Lane 1 and lane 2 then have `lane_steps` slots each,
@@ -28,9 +46,6 @@ defmodule PropertyDamage.Next.Generation do
   # 1 to `yields + 1`, each naming a lane-2 position from 0 to
   # `lane_steps * (yields + 1)`. Drawing it last leaves every key of the
   # prefix and of the lanes drawn as it would be without a schedule.
-  #
-  # A spec with alternatives, or one that sets `fields:`, is not drawn by this
-  # engine: generation refuses it before it draws anything.
   #
   # A generator that a from/2 function or an assigns: function returns, when
   # it is not a PD description, reaches the engine wrapped with its site.
@@ -70,7 +85,6 @@ defmodule PropertyDamage.Next.Generation do
   """
   @spec trace(module(), [StepSpec.t()], Journal.t(), keyword()) :: {Plan.t(), [term()]}
   def trace(model, specs, %Journal{} = journal, opts) do
-    Enum.each(specs, &refuse_unsupported!/1)
     projection = model.command_sequence_projection()
 
     acc = %{
@@ -87,7 +101,8 @@ defmodule PropertyDamage.Next.Generation do
       drawn: [],
       mode: Keyword.get(opts, :dependent_stream_data, :warn),
       kept: [],
-      eligible: MapSet.new()
+      eligible: MapSet.new(),
+      predicted: %{}
     }
 
     max_steps = Keyword.fetch!(opts, :max_steps)
@@ -100,18 +115,11 @@ defmodule PropertyDamage.Next.Generation do
       withdrawn: Enum.reverse(acc.withdrawn),
       kept: Enum.reverse(acc.kept),
       eligible: acc.eligible |> MapSet.to_list() |> Enum.sort(),
-      schedule: schedule
+      schedule: schedule,
+      predicted: acc.predicted
     }
 
     {plan, Enum.reverse(acc.drawn)}
-  end
-
-  defp refuse_unsupported!(%StepSpec{alternatives: [], fields: nil}), do: :ok
-
-  defp refuse_unsupported!(%StepSpec{command: command}) do
-    raise ArgumentError,
-          "the step for #{inspect(command)} has alternatives or sets fields:, " <>
-            "which this engine does not generate yet"
   end
 
   # --- Lanes
@@ -181,13 +189,14 @@ defmodule PropertyDamage.Next.Generation do
     end
   end
 
-  # A withdrawn slot keeps its field and assign entries, copied from the
-  # journal it was rebuilt from, so a later edit that offers its command
-  # again brings the command back with the values it had.
+  # A withdrawn slot keeps its entries, those of every level below the step
+  # included, copied from the journal it was rebuilt from, so a later edit
+  # that offers its command again brings the step back with the values it
+  # had.
   defp withdraw(acc, key, module) do
     kept =
       Map.filter(acc.journal.entries, fn {entry_key, _entry} ->
-        is_tuple(entry_key) and elem(entry_key, 0) == key
+        is_tuple(entry_key) and under?(elem(entry_key, 0), key)
       end)
 
     %{
@@ -196,6 +205,14 @@ defmodule PropertyDamage.Next.Generation do
         withdrawn: [%{key: key, command: module} | acc.withdrawn]
     }
   end
+
+  # Whether `node` is the step `key` or a node below it.
+  defp under?(key, key), do: true
+
+  defp under?({node, position}, key) when is_tuple(node) and is_integer(position),
+    do: under?(node, key)
+
+  defp under?(_node, _key), do: false
 
   defp fresh_pick([], _key, _pick_key, acc), do: acc
 
@@ -219,42 +236,226 @@ defmodule PropertyDamage.Next.Generation do
   # --- One step
 
   defp step(%StepSpec{} = spec, key, acc) do
-    {command, acc} = draw_command(spec, key, acc)
-    {assigns, acc} = draw_assigns(spec, command, key, acc)
+    spec = StepSpec.resolve(spec)
+
+    {command, assigns, acc} =
+      draw_node(spec, key, %{state: acc.state, parent: nil, shared: %{}}, %{}, acc)
+
     step = %Step{key: key, spec_id: spec.id, command: command, assigns: assigns}
-    %{predict(command, key, acc) | steps: [step | acc.steps]}
+
+    case spec.alternatives do
+      [] ->
+        %{predict(command, key, acc) | steps: [step | acc.steps]}
+
+      _alternatives ->
+        node = %{key: key, step: key, depth: 0, command: command, assigns: assigns}
+        {index, leaves, acc} = expand(spec, node, acc)
+        step = %{step | path: {index, Enum.map(leaves, & &1.command)}, leaves: leaves}
+        %{acc | steps: [step | acc.steps]}
+    end
+  end
+
+  # The command and the assigns of one node: a step or an entry.
+  defp draw_node(spec, key, pd, named, acc) do
+    {command, acc} = draw_command(spec, key, pd, named, acc)
+    {assigns, acc} = draw_assigns(spec, command, key, acc)
+    {command, assigns, acc}
   end
 
   defp predict(command, key, acc) do
-    state =
+    events =
       command
       |> acc.simulator.simulate(acc.state)
       |> Enum.with_index()
       |> Enum.map(fn {event, index} -> mark_externals(event, key, index, []) end)
-      |> Enum.reduce(acc.state, &acc.projection.apply(&2, &1))
 
-    %{acc | state: state}
+    state = Enum.reduce(events, acc.state, &acc.projection.apply(&2, &1))
+    %{acc | state: state, predicted: Map.put(acc.predicted, key, events)}
+  end
+
+  # --- Levels and leaves
+
+  @max_depth 32
+
+  # Expands the resolved `spec` of a node whose command and own assigns are
+  # drawn. `node` holds its key, the step's key, its depth below the step,
+  # the drawn command and the assigns merged from the step down to it.
+  # Returns the index of the pick and the node's leaves, each simulated in
+  # order.
+  defp expand(%StepSpec{alternatives: []}, node, acc),
+    do: {nil, [leaf(node)], predict(node.command, node.key, acc)}
+
+  defp expand(%StepSpec{alternatives: alternatives} = spec, node, acc) do
+    gate = %{state: acc.state, parent: node.command}
+
+    domain =
+      for {alternative, index} <- Enum.with_index(alternatives),
+          alternative_offered?(alternative, gate),
+          _share <- 1..alternative.weight,
+          do: index
+
+    if domain == [], do: none_offered!(spec, node)
+
+    {index, acc} = draw(acc, {node.key, :path}, Gen.member_of(domain))
+    {leaves, acc} = run_alternative(Enum.at(alternatives, index), spec, node, acc)
+    {index, leaves, acc}
+  end
+
+  defp alternative_offered?(%StepSpec.Alternative{when: nil}, _gate), do: true
+
+  defp alternative_offered?(%StepSpec.Alternative{when: predicate}, gate),
+    do: predicate.(gate) not in [false, nil]
+
+  defp leaf(node), do: %{key: node.key, command: node.command, assigns: node.assigns}
+
+  defp run_alternative(%StepSpec.Alternative{entries: :parent}, _spec, node, acc),
+    do: {[leaf(node)], predict(node.command, node.key, acc)}
+
+  defp run_alternative(%StepSpec.Alternative{} = alternative, spec, node, acc) do
+    if node.depth + 1 > @max_depth, do: too_deep!(spec, node)
+
+    {shared, acc} = draw_shared(alternative.shared, spec, node, acc)
+
+    {leaves, _named, acc} =
+      alternative.entries
+      |> Enum.with_index()
+      |> Enum.reduce({[], %{}, acc}, fn {entry, position}, {leaves, named, acc} ->
+        {more, acc} =
+          run_entry(StepSpec.resolve(entry), {node.key, position}, shared, named, node, acc)
+
+        named = if entry.as, do: Map.put(named, entry.as, events(more, acc)), else: named
+        {leaves ++ more, named, acc}
+      end)
+
+    {leaves, acc}
+  end
+
+  # A `parent()` entry sends the drawn command of its node and draws
+  # nothing of its own; any other entry draws its command and assigns.
+  defp run_entry(entry, key, shared, named, node, acc) do
+    {command, own, acc} =
+      if entry.parent_entry do
+        {node.command, %{}, acc}
+      else
+        pd = %{state: acc.state, parent: node.command, shared: shared}
+        draw_node(entry, key, pd, named, acc)
+      end
+
+    child = %{
+      node
+      | key: key,
+        depth: node.depth + 1,
+        command: command,
+        assigns: Map.merge(node.assigns, own)
+    }
+
+    {_index, leaves, acc} = expand(entry, child, acc)
+    {leaves, acc}
+  end
+
+  # The events predicted for `leaves`, in order: what a later entry's
+  # `fields:` function reads of an entry named with `as:`.
+  defp events(leaves, acc), do: Enum.flat_map(leaves, &Map.fetch!(acc.predicted, &1.key))
+
+  # The values every entry of a sequence sees, drawn once under the node's
+  # key in name order. A plain value is used as it is.
+  defp draw_shared(nil, _spec, _node, acc), do: {%{}, acc}
+
+  defp draw_shared(fun, spec, node, acc) when is_function(fun, 1),
+    do:
+      draw_shared(
+        shared_map!(fun.(%{state: acc.state, parent: node.command}), spec),
+        spec,
+        node,
+        acc
+      )
+
+  defp draw_shared(%{} = values, spec, node, acc) do
+    values
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.reduce({%{}, acc}, fn {name, value}, {drawn, acc} ->
+      where = "#{inspect(spec.command)}, the shared: value #{inspect(name)}"
+
+      {value, acc} =
+        case GeneratorCheck.classify!(value, where) do
+          :plain -> {value, acc}
+          :draw -> draw(acc, {node.key, :path, name}, value)
+        end
+
+      {Map.put(drawn, name, value), acc}
+    end)
+  end
+
+  defp shared_map!(%{} = values, _spec) when not is_struct(values), do: values
+
+  defp shared_map!(other, spec) do
+    raise ArgumentError,
+          "#{inspect(spec.command)}: a shared: function must return a map from name to " <>
+            "value or generator, got: #{inspect(other)}"
+  end
+
+  defp none_offered!(spec, node) do
+    raise ArgumentError,
+          "#{inspect(spec.command)}: no alternative is offered at #{inspect(node.key)}, " <>
+            "since the when: of every alternative is false for #{inspect(node.command)}; " <>
+            "leave one alternative without a when:, such as parent()"
+  end
+
+  defp too_deep!(spec, node) do
+    raise ArgumentError,
+          "the step #{inspect(node.step)} expands #{inspect(spec.command)} more than " <>
+            "#{@max_depth} levels below the step; an expansion that applies again " <>
+            "needs a when: on its alternative that stops it"
   end
 
   # --- The command
 
-  defp draw_command(%StepSpec{command: module} = spec, key, acc) do
-    fields =
-      acc.state
-      |> module.generator(spec.command_opts)
+  defp draw_command(%StepSpec{command: module} = spec, key, pd, named, acc) do
+    generated =
+      if takes_no_fields?(module),
+        do: module.generator(acc.state),
+        else: module.generator(acc.state, step_fields(spec, pd, named))
+
+    {fields, plain} =
+      generated
       |> field_map!(module)
       |> apply_changes(spec.changes, acc.state, module)
       |> check_fields!(module)
 
+    # A plain value is the field's value as it is: it draws nothing.
     {drawn, acc} =
       fields
       |> draw_order(module)
       |> Enum.reduce({%{}, acc}, fn field, {drawn, acc} ->
-        {value, acc} = draw_field(module, field, Map.fetch!(fields, field), drawn, key, acc)
+        value = Map.fetch!(fields, field)
+
+        {value, acc} =
+          if field in plain,
+            do: {value, acc},
+            else: draw_field(module, field, value, drawn, key, acc)
+
         {Map.put(drawn, field, value), acc}
       end)
 
     {struct!(module, drawn), acc}
+  end
+
+  defp takes_no_fields?(module),
+    do: Code.ensure_loaded?(module) and function_exported?(module, :generator, 1)
+
+  # The fields a step writes, as `generator/2` receives them: the map, or
+  # what the function returns, each key a field of the struct.
+  defp step_fields(%StepSpec{fields: nil}, _pd, _named), do: %{}
+
+  defp step_fields(%StepSpec{fields: fields, command: module}, pd, named) do
+    values =
+      cond do
+        is_function(fields, 1) -> fields.(pd)
+        is_function(fields, 2) -> fields.(pd, named)
+        true -> fields
+      end
+
+    StepSpec.field_keys!(values, module)
   end
 
   defp field_map!(%{} = fields, _module) when not is_struct(fields), do: fields
@@ -275,19 +476,22 @@ defmodule PropertyDamage.Next.Generation do
   defp check_fields!(fields, module) do
     struct_fields = module.__struct__() |> Map.delete(:__struct__)
 
-    Enum.each(fields, fn {field, value} ->
+    Enum.each(fields, fn {field, _value} ->
       unless is_atom(field) and Map.has_key?(struct_fields, field) do
         raise ArgumentError,
               "#{inspect(module)}: the generator map names #{inspect(field)}, " <>
                 "which is not a field of the struct"
       end
-
-      unless match?(%From{}, value) or GeneratorCheck.accepted?(value) do
-        GeneratorCheck.refuse!(value, "#{inspect(module)}, field #{inspect(field)}")
-      end
     end)
 
-    fields
+    plain =
+      for {field, value} <- fields,
+          GeneratorCheck.classify!(value, "#{inspect(module)}, field #{inspect(field)}") ==
+            :plain,
+          into: MapSet.new(),
+          do: field
+
+    {fields, plain}
   end
 
   # Fields with no from/2 first, sorted by name so a journal replays the

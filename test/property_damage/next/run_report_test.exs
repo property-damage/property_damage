@@ -31,13 +31,13 @@ defmodule PropertyDamage.Next.RunReportTest do
     # Meant for F.Plain, but the module name is misspelled, so the first
     # clause matches no spec and the layer changes nothing.
     def misspelled(%StepSpec{command: F.Plian} = spec),
-      do: StepSpec.merge_command_opts(spec, note: :layered)
+      do: StepSpec.merge(spec, fields: %{note: :layered})
 
     def misspelled(spec), do: spec
 
     # The same layer with the module spelled right.
     def plain_only(%StepSpec{command: F.Plain} = spec),
-      do: StepSpec.merge_command_opts(spec, note: :layered)
+      do: StepSpec.merge(spec, fields: %{note: :layered})
 
     def plain_only(spec), do: spec
 

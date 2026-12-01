@@ -9,15 +9,16 @@ defmodule PropertyDamage.Next.Journal do
   gives back its value, and a key with no entry draws afresh from the seed.
 
   The fingerprint covers each spec's command module, position and weight,
-  and the keys of its command options, recorded changes and assigns. For a
+  and the keys of its recorded changes and assigns. For a
   spec with alternatives it also covers each alternative, recursively: its
   weight, whether it has a `when:` and a `shared:`, and its entries, with
   each entry's command module, name (`as:`), whether it is a `parent()`
   entry, and the keys of its fields and assigns where those are maps. A
   spec that sets `fields:`, or an assigns function, adds that to its
-  description. It does not cover functions, so an edit inside a `when:`
-  function, a `fields:` function, an assigns function or a new option value
-  goes unnoticed, and so do the keys an assigns function returns. A journal
+  description. It does not cover functions or values, so an edit inside a
+  `when:` function, a `fields:` function or an assigns function, or a new
+  value in a `fields:` map, goes unnoticed, and so do the keys an assigns
+  function returns. A journal
   whose fingerprint does not match the model is refused with
   `PropertyDamage.Next.ModelChangedError`: PD never guesses which spec a
   stored pick meant.
@@ -46,9 +47,17 @@ defmodule PropertyDamage.Next.Journal do
   schedule entries, one integer under `{{1, slot}, :schedule, point}` for
   each point of each lane-1 step.
 
-  Entries under `{step, :path}` and `{step, :path, name}` are ordinary
-  member entries, and format version 3 saves and loads them. Generation
-  writes none, so a journal it builds holds none.
+  A step whose spec has alternatives records the pick of each node under
+  `{node, :path}`, and the shared values of the picked sequence under
+  `{node, :path, name}`, where `node` is the step's key or the key of an
+  entry below it (see `PropertyDamage.Next.Step`); an entry's fields and
+  assigns sit under `{node, :command, field}` and `{node, :assigns, key}`,
+  as a step's do. A pick is an ordinary member entry whose value is the
+  index of the alternative picked, counted from 0, drawn among the offered
+  alternatives with each repeated as many times as its weight, so lowering
+  it moves toward the first alternative. Format version 3 saves and loads
+  these entries. A plain value of a command's generator map draws nothing
+  and has no entry.
 
   A journal can be loaded in a VM other than the one that saved it, such as
   a later `mix test` or `mix run`. The binary names atoms: PD's own module
@@ -157,12 +166,13 @@ defmodule PropertyDamage.Next.Journal do
   end
 
   # A spec with none of the newer parts describes as it did before they
-  # existed, so a journal saved on such a model keeps its fingerprint.
+  # existed, so a journal saved on such a model keeps its fingerprint. The
+  # empty list stands where the keys of the removed command options were,
+  # and keeps that shape.
   defp describe(%StepSpec{} = spec) do
     base =
-      {spec.command, spec.id, spec.weight,
-       spec.command_opts |> Keyword.keys() |> Enum.uniq() |> Enum.sort(),
-       Enum.map(spec.changes, &change_key/1), spec.assigns |> Map.keys() |> Enum.sort()}
+      {spec.command, spec.id, spec.weight, [], Enum.map(spec.changes, &change_key/1),
+       spec.assigns |> Map.keys() |> Enum.sort()}
 
     case describe_parts(spec) do
       [] -> base

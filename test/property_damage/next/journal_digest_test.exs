@@ -12,12 +12,12 @@ defmodule PropertyDamage.Next.JournalDigestTest do
   alias PropertyDamage.Next.Test.Scheme
 
   @digests [
-    {Scheme.Model, 1, "45d541811d40237cfa5b83ec361565e307ee4a4b1cd404404e2b970201391fe3"},
-    {Scheme.Model, 2, "23ee011ae5fff18c61b3cc71af7a90ed7bc60a7136df25f0d92f63110c0bbe49"},
-    {Scheme.Model, 3, "ca131aa04018001900c459b994f8eb23ff13b2bf3fa8f8bcbd697b45aa1904d1"},
-    {Scheme.Model, 4, "9a2a207688197981c547d2b1d01c28349df482d3349277319068d7f3736e0e7b"},
-    {LayerJournal.Base, 1, "299deb3e9e075a90d558a9497b6088dd173404484563587b484cf38d354a4153"},
-    {LayerJournal.Base, 2, "8dbd53d481efa035c436dadf1c98c394fcc0e88da950362db630bc12f3d02ec7"}
+    {Scheme.Model, 1, "d9d612194a73a46a45bcab02e5261d132b2557f24bcdd1d079f6b43c2b945dc1"},
+    {Scheme.Model, 2, "5c02d5268ca2596ddac0d4ae0a04436bd6c4475f3d083f35ceead1f272ca5ee5"},
+    {Scheme.Model, 3, "9a6c5530d2aa12ea5b4d116c09aa77d359f0e140201311c4889354200bbfbc18"},
+    {Scheme.Model, 4, "8d6c8f2551b32059baac1cae9c31bc6b5e8b128f0bcc75a7f88f3d31aee777d3"},
+    {LayerJournal.Base, 1, "738564a125710033984a207199a21ff18d522c5ff54b5c3b43b6bedc827df11a"},
+    {LayerJournal.Base, 2, "7c579c02a0e0bb4d51778a51f7429a5425ff22767f197bb3ec1413187dd75ea7"}
   ]
 
   defp digest(journal) do

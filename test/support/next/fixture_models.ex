@@ -6,7 +6,7 @@ alias PropertyDamage.Next.Test.Fixtures, as: F
 
 F.Models.defmodel(F.ProbeModel, [F.Probe])
 F.Models.defmodel(F.ChainModel, [F.Chain])
-F.Models.defmodel(F.OptsModel, [{F.OptsEcho, command_opts: [max_share: 0.25]}])
+F.Models.defmodel(F.FieldsModel, [{F.FieldsEcho, fields: %{a: 1}}])
 F.Models.defmodel(F.WeightedModel, [{F.Probe, weight: 9}, {F.Plain, weight: 1}])
 F.Models.defmodel(F.NumberFieldModel, [F.NumberField])
 F.Models.defmodel(F.RangeFieldModel, [F.RangeField])

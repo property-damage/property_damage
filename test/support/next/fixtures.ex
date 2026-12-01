@@ -64,14 +64,15 @@ defmodule PropertyDamage.Next.Test.Fixtures.Chain do
   end
 end
 
-defmodule PropertyDamage.Next.Test.Fixtures.OptsEcho do
+defmodule PropertyDamage.Next.Test.Fixtures.FieldsEcho do
   @moduledoc false
-  # Draws the options it receives, so a test can read them off the command.
+  # Draws the fields it receives into `seen`, so a test can read them off
+  # the command; it lays none of them over its own map.
   use PropertyDamage.Next.Command
 
-  defstruct [:seen]
+  defstruct [:seen, :a, :b]
 
-  def generator(_state, opts), do: %{seen: member_of([opts])}
+  def generator(_state, fields), do: %{seen: member_of([fields])}
 end
 
 defmodule PropertyDamage.Next.Test.Fixtures.Plain do
