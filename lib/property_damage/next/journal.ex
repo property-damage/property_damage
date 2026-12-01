@@ -9,11 +9,18 @@ defmodule PropertyDamage.Next.Journal do
   gives back its value, and a key with no entry draws afresh from the seed.
 
   The fingerprint covers each spec's command module, position and weight,
-  and the keys of its command options, recorded changes and assigns. It
-  does not cover functions, so an edit inside a `when:` function or a new
-  option value goes unnoticed. A journal whose fingerprint does not match
-  the model is refused with `PropertyDamage.Next.ModelChangedError`: PD
-  never guesses which spec a stored pick meant.
+  and the keys of its command options, recorded changes and assigns. For a
+  spec with alternatives it also covers each alternative, recursively: its
+  weight, whether it has a `when:` and a `shared:`, and its entries, with
+  each entry's command module, name (`as:`), whether it is a `parent()`
+  entry, and the keys of its fields and assigns where those are maps. A
+  spec that sets `fields:`, or an assigns function, adds that to its
+  description. It does not cover functions, so an edit inside a `when:`
+  function, a `fields:` function, an assigns function or a new option value
+  goes unnoticed, and so do the keys an assigns function returns. A journal
+  whose fingerprint does not match the model is refused with
+  `PropertyDamage.Next.ModelChangedError`: PD never guesses which spec a
+  stored pick meant.
 
   `to_binary/1` and `from_binary/2` save and load a journal. The binary
   carries a format version, and loading refuses any other version. It
@@ -149,11 +156,43 @@ defmodule PropertyDamage.Next.Journal do
     |> Base.encode16(case: :lower)
   end
 
+  # A spec with none of the newer parts describes as it did before they
+  # existed, so a journal saved on such a model keeps its fingerprint.
   defp describe(%StepSpec{} = spec) do
-    {spec.command, spec.id, spec.weight,
-     spec.command_opts |> Keyword.keys() |> Enum.uniq() |> Enum.sort(),
-     Enum.map(spec.changes, &change_key/1), spec.assigns |> Map.keys() |> Enum.sort()}
+    base =
+      {spec.command, spec.id, spec.weight,
+       spec.command_opts |> Keyword.keys() |> Enum.uniq() |> Enum.sort(),
+       Enum.map(spec.changes, &change_key/1), spec.assigns |> Map.keys() |> Enum.sort()}
+
+    case describe_parts(spec) do
+      [] -> base
+      parts -> Tuple.insert_at(base, tuple_size(base), parts)
+    end
   end
+
+  defp describe_parts(%StepSpec{} = spec) do
+    [
+      fields: values_shape(spec.fields),
+      as: spec.as,
+      assign_funs: length(spec.assign_funs),
+      parent_entry: spec.parent_entry,
+      pending: Enum.map(spec.pending, fn {_fun, mode, role} -> {mode, role} end),
+      alternatives: Enum.map(spec.alternatives, &describe_alternative/1)
+    ]
+    |> Enum.reject(fn {_part, value} -> value in [nil, false, 0, []] end)
+  end
+
+  defp describe_alternative(%StepSpec.Alternative{entries: :parent} = alternative),
+    do: {:parent, alternative.weight, alternative.when != nil, values_shape(alternative.shared)}
+
+  defp describe_alternative(%StepSpec.Alternative{entries: entries} = alternative) do
+    {Enum.map(entries, &describe/1), alternative.weight, alternative.when != nil,
+     values_shape(alternative.shared)}
+  end
+
+  defp values_shape(nil), do: nil
+  defp values_shape(%{} = map), do: {:map, map |> Map.keys() |> Enum.sort()}
+  defp values_shape(fun) when is_function(fun), do: :function
 
   defp change_key({:put, field, _generator}), do: {:put, field}
   defp change_key({:update, _fun}), do: :update

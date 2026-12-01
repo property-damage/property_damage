@@ -26,6 +26,6 @@ defmodule PropertyDamage.Next.GeneratorCheck do
     raise ArgumentError,
           "#{where}: expected a generator, got: #{inspect(value)}. " <>
             "Wrap a constant in constant/1. A value computed from the drawn command is " <>
-            "StepSpec.assign_from_command/3, and a field computed from other fields is from/2."
+            "an assigns: function, and a field computed from other fields is from/2."
   end
 end

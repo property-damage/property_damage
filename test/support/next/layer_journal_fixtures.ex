@@ -19,9 +19,9 @@ defmodule PropertyDamage.Next.Test.LayerJournal do
     # An assign drawn from the drawn refund.
     def hint(%StepSpec{command: Refund} = spec),
       do:
-        StepSpec.assign_from_command(spec, :hint, fn %Refund{amount: n} ->
-          Gen.integer(1..max(n, 1))
-        end)
+        StepSpec.merge(spec,
+          assigns: fn %Refund{amount: n} -> %{hint: Gen.integer(1..max(n, 1))} end
+        )
 
     def hint(spec), do: spec
 

@@ -32,10 +32,12 @@ defmodule PropertyDamage.Next.GenerationTest do
 
     def echo_amount(%{amount: amount}), do: Gen.integer(amount..amount)
 
+    def echo_assign(command), do: %{echo: echo_amount(command)}
+
     def with_assigns(%StepSpec{command: Pay} = spec) do
       spec
       |> StepSpec.assign(:note, Gen.member_of([:quiet]))
-      |> StepSpec.assign_from_command(:echo, &echo_amount/1)
+      |> StepSpec.merge(assigns: &echo_assign/1)
       |> StepSpec.assign(:request, PropertyDamage.mint_per_run(:uuid))
     end
 

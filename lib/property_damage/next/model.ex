@@ -3,7 +3,8 @@ defmodule PropertyDamage.Next.Model do
   The behaviour of a model for the new engine.
 
   A model lists its step specs in `c:steps/0`, built with
-  `PropertyDamage.Next.StepSpec.normalize/1` and changed by layers. It
+  `PropertyDamage.Next.StepSpec.normalize/1` and changed by layers or by
+  `PropertyDamage.Next.StepSpec.rewrite/2`. It
   names the simulator that predicts each command's events (a module
   implementing `PropertyDamage.Model.Simulator`), the projection that folds
   the predicted events into the state generation reads, whose checks run

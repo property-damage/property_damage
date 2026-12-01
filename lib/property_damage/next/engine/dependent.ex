@@ -1,8 +1,8 @@
 defmodule PropertyDamage.Next.Engine.Dependent do
   @moduledoc """
-  A generator that a `from/2` function or a dependent assign
-  (`PropertyDamage.Next.StepSpec.assign_from_command/3`) returned and that
-  is not a PD description: a plain StreamData generator or a delegated one.
+  A generator that a `from/2` function or a dependent assign (a key that
+  an `assigns:` function of `PropertyDamage.Next.StepSpec` returned)
+  returned and that is not a PD description: a plain StreamData generator or a delegated one.
 
   Generation hands it to the engine instead of the bare generator, so the
   engine knows the value depends on another value of the step. `site`

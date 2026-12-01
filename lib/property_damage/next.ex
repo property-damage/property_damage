@@ -501,7 +501,14 @@ defmodule PropertyDamage.Next do
 
     set = specs |> Enum.flat_map(&Map.keys(&1.assigns)) |> MapSet.new()
 
+    # The keys an assigns: function returns are known only at a draw, so with
+    # such a function in the model an unlisted key cannot be called unknown.
+    unseen = Enum.any?(specs, &(&1.assign_funs != []))
+
     case Enum.reject(keys, &(&1 in set)) do
+      _unknown when unseen ->
+        keys
+
       [] ->
         keys
 

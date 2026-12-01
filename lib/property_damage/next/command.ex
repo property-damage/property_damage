@@ -65,6 +65,33 @@ defmodule PropertyDamage.Next.Command do
       else: raise(ArgumentError, "from/2 takes field names (atoms), got: #{inspect(fields)}")
   end
 
+  @doc """
+  Reads the predicted event of `module` from the events an entry predicts.
+
+  `events` is the list of events the simulator predicts for an earlier,
+  named entry of a sequence, and `module` is the module of the event to
+  read. Use it in a `fields:` function to carry a value the earlier entry
+  produced into a later entry. It returns the one event of `module`, and
+  raises `ArgumentError`, naming `module`, when `events` holds none or
+  several.
+  """
+  @spec event([struct()], module()) :: struct()
+  def event(events, module) when is_list(events) and is_atom(module) do
+    case Enum.filter(events, &match?(%{__struct__: ^module}, &1)) do
+      [event] ->
+        event
+
+      [] ->
+        raise ArgumentError,
+              "the entry predicts no #{inspect(module)} event, so event/2 has nothing to read"
+
+      several ->
+        raise ArgumentError,
+              "the entry predicts #{length(several)} #{inspect(module)} events, " <>
+                "so event/2 cannot tell which to read"
+    end
+  end
+
   @doc "Whether `module` is a command module: one that uses `PropertyDamage.Next.Command`."
   @spec command_module?(module()) :: boolean()
   def command_module?(module) when is_atom(module) do
