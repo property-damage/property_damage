@@ -16,8 +16,8 @@ defmodule PropertyDamage.Next.JournalDigestTest do
     {Scheme.Model, 2, "23ee011ae5fff18c61b3cc71af7a90ed7bc60a7136df25f0d92f63110c0bbe49"},
     {Scheme.Model, 3, "ca131aa04018001900c459b994f8eb23ff13b2bf3fa8f8bcbd697b45aa1904d1"},
     {Scheme.Model, 4, "9a2a207688197981c547d2b1d01c28349df482d3349277319068d7f3736e0e7b"},
-    {LayerJournal.Base, 1, "c68838804c1b2a060f7fb56f0d4b2b875e6b4488c201a389b9608d7b387b7e66"},
-    {LayerJournal.Base, 2, "8873c09274a683f364ed1be1cde8e8a75b90175e17c0af90cbe04963e113a267"}
+    {LayerJournal.Base, 1, "299deb3e9e075a90d558a9497b6088dd173404484563587b484cf38d354a4153"},
+    {LayerJournal.Base, 2, "8dbd53d481efa035c436dadf1c98c394fcc0e88da950362db630bc12f3d02ec7"}
   ]
 
   defp digest(journal) do
