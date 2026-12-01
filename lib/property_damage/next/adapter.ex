@@ -2,10 +2,12 @@ defmodule PropertyDamage.Next.Adapter do
   @moduledoc """
   The behaviour of an adapter: the bridge from a plan to the system under test.
 
-  PD calls `c:setup/2` once per execution, `c:execute/3` once per step, and
-  `c:teardown/1` at the end if the adapter defines it. The adapter receives
-  each step's command and assigns with every PD value replaced by a
-  concrete one; it never receives a placeholder, a mint marker, a slot, a
+  PD calls `c:setup/2` once per execution, `c:execute/3` once per leaf, and
+  `c:teardown/1` at the end if the adapter defines it. A leaf is a command
+  PD sends: each leaf of a step whose spec has alternatives, or the step
+  itself for a step without (see `PropertyDamage.Next.Step`). The adapter
+  receives each leaf's command and assigns with every PD value replaced by
+  a concrete one; it never receives a placeholder, a mint marker, a slot, a
   journal key or any other PD identifier.
 
   ## Steps that yield
@@ -21,7 +23,9 @@ defmodule PropertyDamage.Next.Adapter do
   `PropertyDamage.Next.Runtime.ack/2` sees the same step running as during
   `execute/3`. In the prefix, and in a plan without lanes, PD calls the
   continuation right away. A step in a lane may yield at most `:yields`
-  times (default 1); one more yield fails the step. If another step fails
+  times (default 1); one more yield fails the step. A lane step with
+  leaves runs all its leaves as one unit, so PD calls each of their
+  continuations right away, as in the prefix, and no bound applies. If another step fails
   first, PD never calls the open continuation. `teardown/1` then runs as
   after any failure and must release whatever that continuation held. A
   raise, exit or throw in a continuation fails the step, as one in

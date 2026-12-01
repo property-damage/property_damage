@@ -52,7 +52,8 @@ defmodule PropertyDamage.Next do
     dependent_stream_data: :warn,
     lanes: 1,
     lane_steps: nil,
-    yields: nil
+    yields: nil,
+    compare_events: false
   ]
   @replay_opts [
     :model,
@@ -64,7 +65,8 @@ defmodule PropertyDamage.Next do
     dependent_stream_data: :warn,
     lanes: 1,
     lane_steps: nil,
-    yields: nil
+    yields: nil,
+    compare_events: false
   ]
 
   @doc """
@@ -140,17 +142,42 @@ defmodule PropertyDamage.Next do
   Plan 1 is built from `:seed`; every later plan from a seed derived from
   `:seed` and the plan's number alone, so the same options build the same
   plans. Each plan gets its own execution: the adapter's `setup/2`, one
-  `execute/3` per step, then `teardown/1` if the adapter defines it. After
-  each step the model's check projections and its command-sequence
-  projection fold the events the adapter returned, and their checks run; a
-  projection named in both roles folds and checks once.
+  `execute/3` per leaf, then `teardown/1` if the adapter defines it. A leaf
+  is a command PD sends: a step whose spec has alternatives (see
+  `PropertyDamage.Next.StepSpec`) sends each of its leaves in order, with
+  the leaf's command and merged assigns (see `PropertyDamage.Next.Step`),
+  and a step without alternatives sends its own command and assigns. A
+  value the system minted for an earlier leaf, of the same step or of an
+  earlier one, reaches a later leaf as the real value. After each leaf the
+  model's check projections and its command-sequence projection fold the
+  events the adapter returned, and their checks run with the leaf's
+  command; a projection named in both roles folds and checks once. A
+  failing leaf fails the run at its step.
+
+  With `compare_events: true`, PD also compares each leaf's real events
+  with the events the model's simulator predicted for it, after the leaf
+  completes and before the checks run: the count, the module at each
+  position, then every field with `==`, recursively through structs, maps,
+  lists and tuples. A field whose prediction holds a placeholder (a value
+  marked `PropertyDamage.external()`) equals only the real value that
+  placeholder stands for, so a system that answers with a value minted for
+  another command differs. A stamped mint marker equals only the value PD
+  sent for it. A difference fails the run at the leaf's step with
+  `{:events_differ, leaf_key, predicted, real}` (see
+  `PropertyDamage.Next.Failure`). This finds a fault the model holds no
+  check for, as long as the simulator predicts the events that show it.
 
   With `lanes: 2`, the prefix steps run first, each to completion, and
   then the two lanes' steps run interleaved as the plan's schedule says. A
-  lane step's events fold, and the checks run, when the step completes, so
-  steps of the two lanes fold in the order they complete. The checks see
-  the real events only; a model meant for lanes states bounds over the
-  folded state rather than comparing a step with its lane's prediction.
+  lane step with leaves runs its leaves in order as one unit when its
+  first point is scheduled, with no point of the other lane between them
+  and no `:yields` bound inside it. A lane step's events fold, and the
+  checks run, when it completes, so steps of the two lanes fold in the
+  order they complete. The checks see the real events only; a model meant
+  for lanes states bounds over the folded state rather than comparing a
+  step with its lane's prediction. `compare_events: true` compares the
+  leaves of the prefix and no leaf of a lane step, since each lane is
+  predicted as if the other did not run.
 
   Returns `{:ok, report}` when every plan passed, or
   `{:error, %PropertyDamage.Next.Failure{}}` for the first plan that
@@ -160,7 +187,7 @@ defmodule PropertyDamage.Next do
   withdrawn slots, the `kept` sites where PD's engine drew a dependent
   StreamData generator it cannot fit (see `PropertyDamage.Next.Engine`; a
   warning names each site once per run), the specs each layer changed, the
-  specs the search never drew, and, per target, how many steps set each
+  specs the search never drew, and, per target, how many leaves set each
   assign and how often the adapter acknowledged it.
   `PropertyDamage.Next.Report.format/1` renders it as text.
 
@@ -184,8 +211,10 @@ defmodule PropertyDamage.Next do
   tree), and lets generation withdraw a step whose pick is no longer
   offered. A candidate is kept when it fails the same way: the same failed
   check, the same adapter error (its tag, for a tagged tuple), the same
-  exception module, at the same step or an earlier one. The same run gives
-  the same final plan and the same number of shrink runs.
+  exception module, or for a difference of events the same reason term,
+  at the same step or an earlier one. The shrink's executions compare
+  events when the run does. The same run gives the same final plan and
+  the same number of shrink runs.
 
   Options:
 
@@ -218,6 +247,9 @@ defmodule PropertyDamage.Next do
       further
     * `:dependent_stream_data` - `:warn` (default) or `:raise`, as for
       `plan/3`
+    * `:compare_events` - whether to compare each leaf's real events with
+      its predicted ones, as above (default `false`). Any value other than
+      a boolean raises `ArgumentError`
 
   An adapter that acknowledges an assign its step did not set raises
   `PropertyDamage.Next.AcknowledgedUnsetAssignError` out of this function;
@@ -229,11 +261,6 @@ defmodule PropertyDamage.Next do
   yet; it runs `@check every: N` and `@check every: CommandModule`. Any
   `@compare` raises: this engine runs each plan once, so it has nothing to
   compare.
-
-  Raises `ArgumentError`, naming the command, for a model with a step
-  whose spec has alternatives (see `PropertyDamage.Next.StepSpec`), before
-  the adapter is set up: this engine generates such a step but does not
-  execute it yet. `plan/3` builds its plans.
   """
   @spec run(keyword()) :: {:ok, Report.t()} | {:error, Failure.t()}
   def run(opts) do
@@ -248,18 +275,22 @@ defmodule PropertyDamage.Next do
     max_shrink_runs = max_shrink_runs!(opts[:max_shrink_runs])
     mode!(opts[:dependent_stream_data])
     never_drawn!(opts[:never_drawn])
+    compare = compare_events!(opts[:compare_events])
     specs = Model.specs!(model)
-    executable!(specs)
     ignored = ignored!(opts[:ignored_assigns], specs)
     projections = Checks.load!(model)
     table = AssignCounts.new()
+    execution_opts = [ignored: ignored, compare_events: compare]
 
     try do
       searched =
         search(model, specs, seed, max_plans, plan_opts, table, fn plan, counts ->
-          Execution.run(plan, adapter, opts[:config], projections,
-            ignored: ignored,
-            counts: counts
+          Execution.run(
+            plan,
+            adapter,
+            opts[:config],
+            projections,
+            [counts: counts] ++ execution_opts
           )
         end)
 
@@ -275,7 +306,7 @@ defmodule PropertyDamage.Next do
         ignored: ignored,
         adapter: adapter,
         counts: counts,
-        execute: &Execution.run(&1, adapter, opts[:config], projections, ignored: ignored)
+        execute: &Execution.run(&1, adapter, opts[:config], projections, execution_opts)
       }
 
       finish(searched, ctx)
@@ -462,9 +493,10 @@ defmodule PropertyDamage.Next do
   replay runs the journal's schedule, so a deterministic adapter replays a
   two-lane plan in the same interleaving.
 
-  A model with a step whose spec has alternatives raises `ArgumentError`,
-  naming the command, after the fingerprint check and before the adapter
-  is set up, as for `run/1`.
+  The journal does not record `:compare_events`. A journal saved from a
+  failure with `{:events_differ, leaf_key, predicted, real}` replays to
+  that failure when `compare_events: true` is given again; without it,
+  nothing is compared and the replay may pass.
   """
   @spec replay(Journal.t() | binary(), keyword()) ::
           {:ok, %{plans: 1, kept: [map()]}} | {:error, Failure.t()}
@@ -485,13 +517,13 @@ defmodule PropertyDamage.Next do
       |> lanes!(journal, opts)
 
     mode!(plan_opts[:dependent_stream_data])
+    compare = compare_events!(validated[:compare_events])
     specs = Model.specs!(model)
     ignored = ignored!(validated[:ignored_assigns], specs)
     plan = build(model, specs, journal, plan_opts)
-    executable!(specs)
     kept = warn(plan.kept, [])
     projections = Checks.load!(model)
-    execution_opts = [ignored: ignored]
+    execution_opts = [ignored: ignored, compare_events: compare]
 
     case Execution.run(plan, adapter, validated[:config], projections, execution_opts) do
       :ok ->
@@ -500,21 +532,6 @@ defmodule PropertyDamage.Next do
       {:error, step, reason} ->
         found = %{plan: plan, step: step, reason: reason}
         {:error, %{failure(found, 1, found, 0, 0) | kept: kept}}
-    end
-  end
-
-  # A step whose spec has alternatives is generated but not executed yet, so
-  # a model with one is refused before the adapter is set up.
-  defp executable!(specs) do
-    case Enum.find(specs, &(&1.alternatives != [])) do
-      nil ->
-        :ok
-
-      spec ->
-        raise ArgumentError,
-              "the step for #{inspect(spec.command)} has alternatives, and run/1 and " <>
-                "replay/2 do not execute a step with alternatives yet; plan/3 builds " <>
-                "its plans"
     end
   end
 
@@ -722,6 +739,11 @@ defmodule PropertyDamage.Next do
 
   defp shrink!(other),
     do: raise(ArgumentError, "the :shrink option is a boolean, got: #{inspect(other)}")
+
+  defp compare_events!(flag) when is_boolean(flag), do: flag
+
+  defp compare_events!(other),
+    do: raise(ArgumentError, "the :compare_events option is a boolean, got: #{inspect(other)}")
 
   defp never_drawn!(mode) when mode in [:report, :fail], do: mode
 

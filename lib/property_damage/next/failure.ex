@@ -6,8 +6,18 @@ defmodule PropertyDamage.Next.Failure do
   plan that failed first. `plan` and `journal` are the final plan and the
   draws it was built from, `withdrawn` lists the slots withdrawn while
   building it, `step` is the key of its failing step, and `reason` is
-  `{:check, name, message}`, `{:adapter_error, term}` or
-  `{:raise, exception}`.
+  `{:check, name, message}`, `{:adapter_error, term}`, `{:raise, exception}`
+  or `{:events_differ, leaf_key, predicted, real}`. A step fails at its
+  first failing leaf (see `PropertyDamage.Next.Step`), and `step` names the
+  step either way.
+
+  `{:events_differ, leaf_key, predicted, real}` comes from a run with
+  `compare_events: true` (see `PropertyDamage.Next.run/1`): the leaf under
+  `leaf_key` answered events that differ from the ones the simulator
+  predicted for it. `predicted` holds the events as `PropertyDamage.Next.Plan`
+  records them, placeholders and mint markers included, and `real` the
+  events the adapter answered. For a step without leaves, `leaf_key` is the
+  step's key.
 
   After a shrink the final plan is the shrunk one: its journal holds
   exactly its plan's draws and replays to it. `shrink_runs` counts the
@@ -59,6 +69,7 @@ defmodule PropertyDamage.Next.Failure do
           {:check, atom(), String.t()}
           | {:adapter_error, term()}
           | {:raise, Exception.t()}
+          | {:events_differ, term(), [struct()], [struct()]}
           | {:unacknowledged_assigns, [PropertyDamage.Next.Report.assign_row()]}
           | {:never_drawn, [PropertyDamage.Next.Report.never_drawn()]}
 
@@ -88,7 +99,10 @@ defmodule PropertyDamage.Next.Failure do
   Renders `failure` as text: the same lines for the same failure.
 
   The first line names the failing step and the reason, then one line per
-  step of the final plan, its key and its command, then the shrink runs.
+  step of the final plan, its key and its drawn command. Below a step with
+  leaves, one line per leaf in the order they run, indented further, gives
+  the leaf's key and its command as generation drew it, placeholders
+  included. Then come the shrink runs.
   When the run budget ended the shrink, a last line says so and names the
   option that sets the budget, `max_shrink_runs`. A failure with no plan
   to blame renders its reason alone.
@@ -97,7 +111,11 @@ defmodule PropertyDamage.Next.Failure do
   def format(%__MODULE__{plan: nil} = failure), do: "Failed: #{inspect(failure.reason)}\n"
 
   def format(%__MODULE__{} = failure) do
-    steps = Enum.map(failure.plan.steps, &"  #{inspect(&1.key)} #{inspect(&1.command)}")
+    steps =
+      Enum.flat_map(failure.plan.steps, fn step ->
+        leaves = Enum.map(step.leaves || [], &"    #{inspect(&1.key)} #{inspect(&1.command)}")
+        ["  #{inspect(step.key)} #{inspect(step.command)}" | leaves]
+      end)
 
     (["Failed at step #{inspect(failure.step)}: #{inspect(failure.reason)}", "Steps"] ++
        steps ++ ["Shrink runs: #{failure.shrink_runs}"] ++ notice(failure))

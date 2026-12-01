@@ -1,35 +1,58 @@
 defmodule PropertyDamage.Next.Execution do
   @moduledoc false
   # Executes one plan against the system under test: the adapter's setup,
-  # one `execute/3` per step in slot order, the checks after each step, and
+  # one `execute/3` per leaf in slot order, the checks after each leaf, and
   # the adapter's teardown.
   #
-  # A step is one or more points. Its first point is its call to
+  # A leaf is a command PD sends (see `PropertyDamage.Next.Step`). A step
+  # with leaves sends each of its leaves in order, each with its own command
+  # and merged assigns, and its drawn command only when a leaf is that
+  # command. A step without leaves sends its own command and assigns under
+  # its step key, as its one leaf. A leaf's real events are stored under its
+  # key, the key its predicted events have in `Plan.predicted`.
+  #
+  # A leaf is one or more points. Its first point is its call to
   # `execute/3`; each `{:yield, continuation}` it answers adds one, the next
-  # point being the call to that continuation, and the step completes at
+  # point being the call to that continuation, and the leaf completes at
   # the point that answers `{:ok, events}`. In a plan with one lane, and in
   # the prefix of a plan with two, each continuation is called at once.
   # The two lanes run after the prefix, in one process: at each turn the
   # plan's schedule picks the lane whose next point runs (see
-  # `PropertyDamage.Next.Plan`). A lane step may yield at most `yields`
-  # times. A step's events fold, and the checks run, when it completes, so
-  # steps of two lanes fold in the order they complete.
+  # `PropertyDamage.Next.Plan`). A lane step without leaves may yield at
+  # most `yields` times. A lane step with leaves runs as one unit when its
+  # first point is scheduled: its leaves in order, each driven to
+  # completion as in the prefix, with no point of the other lane between
+  # them and no bound on its yields. A leaf's events fold, and the checks
+  # run with the leaf's command, when it completes, so steps of two lanes
+  # fold in the order they complete.
   #
-  # Before a step reaches the adapter, its command and assigns are made
+  # With `compare_events: true`, a completed leaf's real events are first
+  # compared with the events the plan predicted for it: the count, then the
+  # module at each position, then every field. A field whose prediction
+  # holds a placeholder equals only the value the placeholder resolves to
+  # from the real events stored so far, this leaf's included; one that does
+  # not resolve differs. A stamped mint marker equals only the value sent
+  # for it; one without a stamp differs. A difference fails the leaf before
+  # its checks run. `compared/3` decides which leaves are compared: no leaf
+  # of a lane step is, since each lane was predicted as if the other did not
+  # run. A leaf whose call fails is not compared.
+  #
+  # Before a leaf reaches the adapter, its command and assigns are made
   # concrete. A placeholder becomes the value the system minted: the field at
   # the placeholder's path in the real event at its index, among the events
-  # its step returned. A mint marker becomes a value derived from a nonce
-  # drawn once per execution and from the marker's stamp, the step and
-  # field generation drew it for, so every step that holds one marker sends
+  # its leaf returned. A mint marker becomes a value derived from a nonce
+  # drawn once per execution and from the marker's stamp, the leaf and
+  # field generation drew it for, so every leaf that holds one marker sends
   # one value, and every execution, a replay of the same journal included,
   # sends values no earlier execution sent. A marker without a stamp is
-  # given one from where it sits in the step. The adapter receives neither
+  # given one from where it sits in the leaf. The adapter receives neither
   # kind of marker, nor a step, a slot or a journal key.
   #
-  # The execution stops at the first step that fails: the adapter answers
-  # `{:error, reason}`, raises, exits or throws, a check fails, or a value
-  # cannot be made concrete. A step the other lane left open is dropped
-  # then, and its continuation is never called.
+  # The execution stops at the first leaf that fails: the adapter answers
+  # `{:error, reason}`, raises, exits or throws, its events differ from the
+  # prediction, a check fails, or a value cannot be made concrete. The
+  # failure names the leaf's step. A step the other lane left open is
+  # dropped then, and its continuation is never called.
 
   require Logger
 
@@ -50,17 +73,20 @@ defmodule PropertyDamage.Next.Execution do
           {:check, atom(), String.t()}
           | {:adapter_error, term()}
           | {:raise, Exception.t()}
+          | {:events_differ, term(), [struct()], [struct()]}
 
   @doc """
   Executes `plan`. Returns `:ok`, or `{:error, step_key, reason}` for the
-  first failing step; a failing setup has `nil` as its step key.
+  step of the first failing leaf; a failing setup has `nil` as its step key.
 
   Options: `:ignored` lists the assign keys the adapter's target ignores
-  (default `[]`), and `:counts` is an `AssignCounts` table that receives the
-  assigns the steps set and the adapter acknowledges (default `nil`: none
-  counted). The adapter's acknowledgments are checked either way, and the
-  two errors they can raise leave this function as raises. A failing setup
-  has `nil` as its step key, and the context set up is torn down.
+  (default `[]`), `:counts` is an `AssignCounts` table that receives the
+  assigns the leaves set and the adapter acknowledges (default `nil`: none
+  counted), and `:compare_events` compares each leaf's real events with its
+  predicted ones (default `false`). The adapter's acknowledgments are
+  checked either way, and the two errors they can raise leave this function
+  as raises. A failing setup has `nil` as its step key, and the context set
+  up is torn down.
   """
   @spec run(Plan.t(), module(), term(), [module()], keyword()) ::
           :ok | {:error, term(), reason()}
@@ -68,7 +94,7 @@ defmodule PropertyDamage.Next.Execution do
     checks = Checks.init(projections)
 
     with_context(adapter, config, fn context ->
-      execute(plan, open(adapter, context, checks, opts))
+      execute(plan, open(plan, adapter, context, checks, opts))
     end)
   end
 
@@ -87,9 +113,9 @@ defmodule PropertyDamage.Next.Execution do
     end
   end
 
-  # One execution: its own context, checks, nonce and the events its steps
-  # returned.
-  defp open(adapter, context, checks, opts) do
+  # One execution: its own context, checks, nonce, the events its leaves
+  # returned, and the plan's predictions with whether they are compared.
+  defp open(plan, adapter, context, checks, opts) do
     %{
       adapter: adapter,
       context: context,
@@ -97,7 +123,9 @@ defmodule PropertyDamage.Next.Execution do
       events: %{},
       checks: checks,
       ignored: Keyword.get(opts, :ignored, []),
-      counts: Keyword.get(opts, :counts)
+      counts: Keyword.get(opts, :counts),
+      compare: Keyword.get(opts, :compare_events, false),
+      predicted: plan.predicted
     }
   end
 
@@ -156,11 +184,31 @@ defmodule PropertyDamage.Next.Execution do
   defp prefix([], run), do: {:ok, run}
 
   defp prefix([step | rest], run) do
-    case drive(start(step, run), run) do
+    case whole(step, run) do
       {:ok, run} -> prefix(rest, run)
       {:error, key, reason} -> {:error, key, reason}
     end
   end
+
+  # Runs the leaves of `step` in order, each driven to completion, and
+  # stops at the first that fails.
+  defp whole(%Step{key: key} = step, run) do
+    step
+    |> leaves()
+    |> Enum.reduce_while({:ok, run}, fn leaf, {:ok, run} ->
+      case drive(start(leaf, key, run), run) do
+        {:ok, run} -> {:cont, {:ok, run}}
+        {:error, _step, _reason} = failed -> {:halt, failed}
+      end
+    end)
+  end
+
+  # The commands a step sends: its leaves, or for a step without leaves
+  # its own command and assigns under its key.
+  defp leaves(%Step{leaves: nil, key: key, command: command, assigns: assigns}),
+    do: [%{key: key, command: command, assigns: assigns}]
+
+  defp leaves(%Step{leaves: leaves}), do: leaves
 
   defp drive({:open, open}, run), do: drive(continue(open, run), run)
   defp drive({:done, open, events}, run), do: complete(open, events, run)
@@ -178,7 +226,7 @@ defmodule PropertyDamage.Next.Execution do
     end
   end
 
-  defp next_point({_steps, %{key: {_lane, slot}, point: point}}), do: {slot, point}
+  defp next_point({_steps, %{step: {_lane, slot}, point: point}}), do: {slot, point}
   defp next_point({[%Step{key: {_lane, slot}} | _rest], nil}), do: {slot, 1}
   defp next_point({[], nil}), do: nil
 
@@ -187,16 +235,30 @@ defmodule PropertyDamage.Next.Execution do
     position >= ctx.schedule |> Map.fetch!({1, slot}) |> Enum.at(point - 1)
   end
 
+  # A lane step with leaves runs whole at its first point; a lane step
+  # without leaves runs one point per turn.
   defp turn(lane, lanes, run, ctx) do
+    case lanes[lane] do
+      {[%Step{leaves: [_ | _]} = step | _steps], nil} ->
+        with {:ok, run} <- whole(step, run) do
+          interleave(Map.put(lanes, lane, {rest(lanes[lane]), nil}), run, ctx)
+        end
+
+      _next ->
+        point_turn(lane, lanes, run, ctx)
+    end
+  end
+
+  defp point_turn(lane, lanes, run, ctx) do
     answer =
       case lanes[lane] do
-        {steps, nil} -> start(hd(steps), run)
+        {[step | _steps], nil} -> start(step, step.key, run)
         {_steps, open} -> continue(open, run)
       end
 
     case answer do
-      {:open, %{key: key, point: point}} when point > ctx.yields + 1 ->
-        {:error, key, {:raise, too_many_yields(run.adapter, ctx.yields)}}
+      {:open, %{step: step, point: point}} when point > ctx.yields + 1 ->
+        {:error, step, {:raise, too_many_yields(run.adapter, ctx.yields)}}
 
       {:open, open} ->
         interleave(Map.put(lanes, lane, {rest(lanes[lane]), open}), run, ctx)
@@ -223,30 +285,40 @@ defmodule PropertyDamage.Next.Execution do
     }
   end
 
-  # The first point of a step: its command and assigns made concrete, its
-  # scope built, and `execute/3` called within it.
-  defp start(%Step{key: key, command: command, assigns: assigns}, run) do
-    point(key, fn ->
+  # The first point of a leaf of step `step`, or of a step without leaves:
+  # its command and assigns made concrete, its scope built, and `execute/3`
+  # called within it.
+  defp start(%{key: key, command: command, assigns: assigns}, step, run) do
+    point(step, fn ->
       command = concrete(command, key, [:command], run)
       assigns = concrete(assigns, key, [:assigns], run)
       scope = scope(run, command, assigns)
-      open = %{key: key, command: command, scope: scope, point: 1, continuation: nil}
+
+      open = %{
+        key: key,
+        step: step,
+        command: command,
+        scope: scope,
+        point: 1,
+        continuation: nil
+      }
+
       answer = Runtime.with_step(scope, fn -> call(run, command, assigns) end)
       {open, answer}
     end)
   end
 
-  # A later point: the open step's continuation, called within its scope.
-  defp continue(%{key: key, scope: scope, continuation: continuation} = open, run) do
-    point(key, fn ->
+  # A later point: the open leaf's continuation, called within its scope.
+  defp continue(%{step: step, scope: scope, continuation: continuation} = open, run) do
+    point(step, fn ->
       answer = Runtime.with_step(scope, fn -> answer(run.adapter, continuation.()) end)
       {open, answer}
     end)
   end
 
-  # Runs point `open.point` of a step. Answers `{:open, open}` for a step
-  # that yielded, with `point` now the number of the point to come,
-  # `{:done, open, events}` for a step that completed, or
+  # Runs point `open.point` of a leaf of step `key`. Answers `{:open, open}`
+  # for a leaf that yielded, with `point` now the number of the point to
+  # come, `{:done, open, events}` for a leaf that completed, or
   # `{:error, key, reason}`.
   defp point(key, fun) do
     case fun.() do
@@ -270,22 +342,89 @@ defmodule PropertyDamage.Next.Execution do
     kind, reason -> {:error, key, {:raise, caught(kind, reason)}}
   end
 
-  # A completed step: its events stored for the placeholders that name
-  # them, then folded and checked.
-  defp complete(%{key: key, command: command}, events, run) do
-    case Checks.step(run.checks, command, events) do
-      {:ok, checks} ->
-        stored = Map.put(run.events, key, events)
-        {:ok, %{run | events: stored, checks: checks}}
+  # A completed leaf: its events stored for the placeholders that name
+  # them, compared with its prediction, then folded and checked with the
+  # leaf's command. A failure names the leaf's step.
+  defp complete(%{key: key, step: step, command: command}, events, run) do
+    run = %{run | events: Map.put(run.events, key, events)}
 
-      {:error, reason} ->
-        {:error, key, reason}
+    with :ok <- compare(run, step, key, events),
+         {:ok, checks} <- Checks.step(run.checks, command, events) do
+      {:ok, %{run | checks: checks}}
+    else
+      {:error, reason} -> {:error, step, reason}
     end
   rescue
-    exception -> {:error, key, {:raise, exception}}
+    exception -> {:error, step, {:raise, exception}}
   catch
-    kind, reason -> {:error, key, {:raise, caught(kind, reason)}}
+    kind, reason -> {:error, step, {:raise, caught(kind, reason)}}
   end
+
+  # --- The comparison
+
+  # Whether leaf `key` of step `step` is compared with its prediction, and
+  # the reason a difference fails it with. No leaf is compared when the
+  # option is off, nor a leaf of a lane step, since each lane was predicted
+  # as if the other did not run, nor a leaf the plan predicted nothing for.
+  defp compared(%{compare: false}, _step, _key), do: :skip
+  defp compared(_run, {lane, _slot}, _key) when lane in [1, 2], do: :skip
+
+  defp compared(run, _step, key) do
+    case Map.fetch(run.predicted, key) do
+      {:ok, predicted} -> {:compare, predicted, &{:events_differ, key, predicted, &1}}
+      :error -> :skip
+    end
+  end
+
+  defp compare(run, step, key, real) do
+    case compared(run, step, key) do
+      :skip ->
+        :ok
+
+      {:compare, predicted, reason} ->
+        if same?(predicted, real, run), do: :ok, else: {:error, reason.(real)}
+    end
+  end
+
+  # Whether a predicted term equals a real one: a struct only a struct of
+  # its module, field by field; a map by its keys and values; a list by its
+  # length and elements; a tuple element by element; anything else by `==`.
+  # A placeholder equals only the value it resolves to from the real events
+  # stored so far, and a stamped mint marker only the value sent for it.
+  defp same?(%Placeholder{} = placeholder, real, run) do
+    case minted(placeholder, run.events) do
+      {:ok, value} -> value == real
+      :error -> false
+    end
+  end
+
+  defp same?(%Mint{position: nil}, _real, _run), do: false
+  defp same?(%Mint{} = marker, real, run), do: Mint.resolve(marker, run.nonce, 0) == real
+
+  defp same?(%module{} = predicted, %module{} = real, run),
+    do: same?(Map.from_struct(predicted), Map.from_struct(real), run)
+
+  defp same?(%_{}, _real, _run), do: false
+  defp same?(_predicted, %_{}, _run), do: false
+
+  defp same?(%{} = predicted, %{} = real, run) do
+    map_size(predicted) == map_size(real) and
+      Enum.all?(predicted, fn {field, value} ->
+        case Map.fetch(real, field) do
+          {:ok, other} -> same?(value, other, run)
+          :error -> false
+        end
+      end)
+  end
+
+  defp same?([predicted | more], [real | rest], run),
+    do: same?(predicted, real, run) and same?(more, rest, run)
+
+  defp same?(predicted, real, run)
+       when is_tuple(predicted) and is_tuple(real) and tuple_size(predicted) == tuple_size(real),
+       do: same?(Tuple.to_list(predicted), Tuple.to_list(real), run)
+
+  defp same?(predicted, real, _run), do: predicted == real
 
   # The running step as `Runtime.ack/2` sees it, with the step's set
   # assigns counted: an assign is set when its drawn value is truthy.
@@ -389,17 +528,24 @@ defmodule PropertyDamage.Next.Execution do
 
   defp concrete_list(tail, _position, _key, _path, _run), do: tail
 
-  defp resolve(%Placeholder{step: step, event_index: index, path: path}, events) do
-    with {:ok, step_events} <- Map.fetch(events, step),
-         {:ok, event} <- at(step_events, index),
-         {:ok, value} <- dig(event, path) do
-      value
-    else
+  defp resolve(%Placeholder{step: step, event_index: index, path: path} = placeholder, events) do
+    case minted(placeholder, events) do
+      {:ok, value} ->
+        value
+
       :error ->
         raise ArgumentError,
               "a value the system under test was predicted to mint is missing from its " <>
                 "answer: step #{inspect(step)}, event #{index}, field path #{inspect(path)}"
     end
+  end
+
+  # The value a placeholder stands for in the real events stored so far, or
+  # `:error` when they hold none at its place.
+  defp minted(%Placeholder{step: step, event_index: index, path: path}, events) do
+    with {:ok, step_events} <- Map.fetch(events, step),
+         {:ok, event} <- at(step_events, index),
+         do: dig(event, path)
   end
 
   defp dig(value, []), do: {:ok, value}

@@ -29,11 +29,13 @@ defmodule PropertyDamage.Next.Plan do
   build evaluated, in id order. With the ids of `steps` it tells a spec
   that was never offered from one that was offered and never picked.
 
-  `predicted` maps the key of each command the plan would send to the
-  events the simulator predicted for it, placeholders included: the key of
-  each leaf of a step with leaves (see `PropertyDamage.Next.Step`), and the
+  `predicted` maps the key of each command the plan sends to the events
+  the simulator predicted for it, placeholders included: the key of each
+  leaf of a step with leaves (see `PropertyDamage.Next.Step`), and the
   step's own key for a step without. Its keys are the leaf keys of the
-  plan.
+  plan. Execution stores each leaf's real events under the same key, and
+  with `compare_events: true` compares them with these, except for the
+  leaves of a lane step (see `PropertyDamage.Next.run/1`).
   """
 
   alias PropertyDamage.Next.{Engine.Dependent, Journal, Step}
