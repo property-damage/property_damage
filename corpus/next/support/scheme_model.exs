@@ -37,6 +37,7 @@ defmodule Corpus.Next.Scheme.Refund do
   @moduledoc """
   Refund part or all of a payment: the first payment, in the order they were
   made, that still has a balance, and an amount from 1 up to that balance.
+  A field the step writes in `fields:` replaces the one drawn here.
   """
   use PropertyDamage.Next.Command
 
@@ -44,11 +45,14 @@ defmodule Corpus.Next.Scheme.Refund do
 
   defstruct [:payment_id, :amount]
 
-  def generator(state, _opts) do
-    %{
-      payment_id: member_of([Projection.first_refundable(state)]),
-      amount: from(:payment_id, fn id -> integer(1..state.payments[id].expected) end)
-    }
+  def generator(state, fields) do
+    Map.merge(
+      %{
+        payment_id: member_of([Projection.first_refundable(state)]),
+        amount: from(:payment_id, fn id -> integer(1..state.payments[id].expected) end)
+      },
+      fields
+    )
   end
 end
 
@@ -130,26 +134,24 @@ defmodule Corpus.Next.Scheme.RefundModel do
   alias PropertyDamage.Next.{Command, Gen, StepSpec}
 
   def steps do
-    [pay, refund] =
-      StepSpec.normalize([
-        {Pay, weight: 2},
-        {Refund, weight: 3, when: &Projection.refundable?/1}
-      ])
-
-    [pay, StepSpec.update_command(refund, &favor_full_refund/2)]
+    StepSpec.normalize([
+      {Pay, weight: 2},
+      {Refund, weight: 3, when: &Projection.refundable?/1, fields: &favor_full_refund/1}
+    ])
   end
 
-  # The amount depends on the drawn payment's balance and mixes two
-  # generators by weight, which no PD description can say, so it is a
-  # StreamData generator returned by a from/2 function.
-  defp favor_full_refund(fields, state) do
-    amount =
-      Command.from(:payment_id, fn id ->
-        balance = state.payments[id].expected
-        Gen.frequency([{19, Gen.integer(1..balance)}, {1, Gen.constant(balance)}])
-      end)
-
-    Map.put(fields, :amount, amount)
+  # The refund's amount, which the step writes and `Refund` merges over its
+  # own. It depends on the drawn payment's balance and mixes two generators
+  # by weight, which no PD description can say, so it is a StreamData
+  # generator returned by a from/2 function.
+  defp favor_full_refund(%{state: state}) do
+    %{
+      amount:
+        Command.from(:payment_id, fn id ->
+          balance = state.payments[id].expected
+          Gen.frequency([{19, Gen.integer(1..balance)}, {1, Gen.constant(balance)}])
+        end)
+    }
   end
 
   def command_sequence_projection, do: Projection

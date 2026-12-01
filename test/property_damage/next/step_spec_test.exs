@@ -2,7 +2,7 @@ defmodule PropertyDamage.Next.StepSpecTest do
   use ExUnit.Case, async: true
 
   alias PropertyDamage.Next.{Command, Gen, StepSpec}
-  alias PropertyDamage.Next.Test.Fixtures.{NotACommand, OptsEcho}
+  alias PropertyDamage.Next.Test.Fixtures.{FieldsEcho, NotACommand}
   alias PropertyDamage.Next.Test.Scheme.{Pay, Refund}
   alias PropertyDamage.Next.Test.Terms
 
@@ -30,7 +30,7 @@ defmodule PropertyDamage.Next.StepSpecTest do
 
   describe "normalize/1" do
     test "a bare module is the module with PD's defaults" do
-      assert [%StepSpec{command: Pay, weight: 1, when: nil, command_opts: []} = spec] =
+      assert [%StepSpec{command: Pay, weight: 1, when: nil, fields: nil} = spec] =
                StepSpec.normalize([Pay])
 
       assert spec.assigns == %{}
@@ -38,7 +38,7 @@ defmodule PropertyDamage.Next.StepSpecTest do
       assert spec.history == []
     end
 
-    test "a module with a keyword list takes weight, when: and command_opts" do
+    test "a module with a keyword list takes weight, when: and fields:" do
       possible? = &Refund.possible?/1
 
       assert [
@@ -46,11 +46,11 @@ defmodule PropertyDamage.Next.StepSpecTest do
                  command: Refund,
                  weight: 3,
                  when: ^possible?,
-                 command_opts: [max_share: 0.5]
+                 fields: %{amount: 5}
                }
              ] =
                StepSpec.normalize([
-                 {Refund, weight: 3, when: possible?, command_opts: [max_share: 0.5]}
+                 {Refund, weight: 3, when: possible?, fields: %{amount: 5}}
                ])
     end
 
@@ -149,11 +149,11 @@ defmodule PropertyDamage.Next.StepSpecTest do
       assert length(spec.changes) == 3
     end
 
-    test "merge_command_opts/2 merges into the options the module reads" do
-      [spec] = StepSpec.normalize([{OptsEcho, command_opts: [a: 1, b: 2]}])
+    test "merge/2 merges a fields: map into the one the step wrote" do
+      [spec] = StepSpec.normalize([{FieldsEcho, fields: %{a: 1, b: 2}}])
 
-      merged = StepSpec.merge_command_opts(spec, b: 3, c: 4)
-      assert Enum.sort(merged.command_opts) == [a: 1, b: 3, c: 4]
+      merged = StepSpec.merge(spec, fields: %{b: 3})
+      assert merged.fields == %{a: 1, b: 3}
     end
   end
 

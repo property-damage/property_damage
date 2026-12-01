@@ -13,7 +13,7 @@ defmodule PropertyDamage.Next.LayersTest do
 
     # Refunds may take most of the payment instead of half of it.
     def wide_refunds(%StepSpec{command: Refund} = spec),
-      do: StepSpec.merge_command_opts(spec, max_share: 0.9)
+      do: StepSpec.merge(spec, fields: Refund.max_share(0.9))
 
     def wide_refunds(spec), do: spec
 

@@ -120,7 +120,7 @@ defmodule PropertyDamage.Next.LedgerDomainsTest do
 
   defp domains(%Step{command: %module{} = command} = step, spec, state) do
     for {field, %Gen{kind: kind, domain: domain}} <-
-          module.generator(state, spec.command_opts),
+          module.generator(state, %{}),
         value = Map.fetch!(command, field),
         not member?(kind, domain, value),
         do: {step.key, field, value}

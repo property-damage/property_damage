@@ -35,9 +35,9 @@ defmodule PropertyDamage.Next.Test.LayerJournal do
     def heavy_pay(%StepSpec{command: Pay} = spec), do: %{spec | weight: 5}
     def heavy_pay(spec), do: spec
 
-    # A layer that changes a command option's value, not its key.
+    # A layer that changes the share of a refund, through its fields: function.
     def wide_refunds(%StepSpec{command: Refund} = spec),
-      do: StepSpec.merge_command_opts(spec, max_share: 0.9)
+      do: StepSpec.merge(spec, fields: Refund.max_share(0.9))
 
     def wide_refunds(spec), do: spec
   end

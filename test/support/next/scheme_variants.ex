@@ -32,7 +32,7 @@ defmodule PropertyDamage.Next.Test.Scheme.HeavierPayModel do
   def steps do
     StepSpec.normalize([
       {Pay, weight: 5},
-      {Refund, weight: 3, when: &Refund.possible?/1, command_opts: [max_share: 0.5]},
+      {Refund, weight: 3, when: &Refund.possible?/1, fields: Refund.max_share(0.5)},
       {RefundedTotal, when: &Refund.possible?/1}
     ])
   end
@@ -50,7 +50,7 @@ defmodule PropertyDamage.Next.Test.Scheme.ReorderedModel do
     StepSpec.normalize([
       {Pay, weight: 2},
       {RefundedTotal, when: &Refund.possible?/1},
-      {Refund, weight: 3, when: &Refund.possible?/1, command_opts: [max_share: 0.5]}
+      {Refund, weight: 3, when: &Refund.possible?/1, fields: Refund.max_share(0.5)}
     ])
   end
 end
@@ -66,7 +66,7 @@ defmodule PropertyDamage.Next.Test.Scheme.NoRefundModel do
   def steps do
     StepSpec.normalize([
       {Pay, weight: 2},
-      {Refund, weight: 3, when: &Variants.never/1, command_opts: [max_share: 0.5]},
+      {Refund, weight: 3, when: &Variants.never/1, fields: Refund.max_share(0.5)},
       {RefundedTotal, when: &Refund.possible?/1}
     ])
   end
@@ -74,7 +74,7 @@ end
 
 defmodule PropertyDamage.Next.Test.Scheme.WiderShareModel do
   @moduledoc false
-  # Refund's `max_share` option is 0.9 instead of 0.5: same option keys.
+  # Refund's share is 0.9 instead of 0.5: the same specs, another fields: function.
   use PropertyDamage.Next.Test.Scheme.Variants
 
   alias PropertyDamage.Next.StepSpec
@@ -83,7 +83,7 @@ defmodule PropertyDamage.Next.Test.Scheme.WiderShareModel do
   def steps do
     StepSpec.normalize([
       {Pay, weight: 2},
-      {Refund, weight: 3, when: &Refund.possible?/1, command_opts: [max_share: 0.9]},
+      {Refund, weight: 3, when: &Refund.possible?/1, fields: Refund.max_share(0.9)},
       {RefundedTotal, when: &Refund.possible?/1}
     ])
   end
