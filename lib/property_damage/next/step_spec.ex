@@ -118,7 +118,7 @@ defmodule PropertyDamage.Next.StepSpec do
   has the key `{node, p}` and is a node of its own, drawn and expanded the
   same way, depth first. A `parent()` entry sends the drawn command of its
   node and draws nothing of its own. A node that picks `parent()`, and an
-  entry with no alternatives, is a leaf: a command PD would send, which the
+  entry with no alternatives, is a leaf: a command PD sends, which the
   simulator predicts in turn, so a later entry is drawn from the state
   after the earlier leaves. A leaf carries the assigns of every node above
   it, merged from the step down with `Map.merge/2`, its own last. See
@@ -128,9 +128,8 @@ defmodule PropertyDamage.Next.StepSpec do
   at most 32 levels below its step: an expansion that would go deeper
   raises, asking for a `when:` that stops it.
 
-  `PropertyDamage.Next.run/1` and `PropertyDamage.Next.replay/2` do not
-  execute a step with alternatives yet: they refuse such a model before
-  the adapter is set up. `PropertyDamage.Next.plan/3` builds its plans.
+  `PropertyDamage.Next.run/1` and `PropertyDamage.Next.replay/2` send each
+  leaf as its own call of the adapter's `execute/3`, in order.
   """
 
   alias PropertyDamage.Next.{Command, GeneratorCheck}

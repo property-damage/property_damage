@@ -25,8 +25,9 @@ defmodule PropertyDamage.Next.Report do
       the draw never picked the spec
     * `assigns` - `%{target => rows}`, where the target is the adapter module
       and each row is `%{command: module, key: atom, set: n, acknowledged: n}`:
-      how many executed steps of the search plans set the assign, and how many
-      times the adapter acknowledged it. Only keys some step set have a row.
+      how many executed leaves of the search plans set the assign, and how
+      many times the adapter acknowledged it. Only keys some leaf set have a
+      row.
       The plans the shrink executes are not counted
       The map is keyed by target so a run with several targets needs no new
       shape

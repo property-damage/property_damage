@@ -10,7 +10,7 @@ defmodule PropertyDamage.Next.Step do
 
   For a step whose spec has alternatives, `command` is the drawn command
   the alternatives run from, and `assigns` the assigns the step itself drew;
-  the commands PD would send are the step's leaves. `path` and `leaves` are
+  the commands PD sends are the step's leaves. `path` and `leaves` are
   `nil` for a step whose spec has none.
 
   `path` is `{index, commands}`: the index of the alternative picked at the
@@ -25,16 +25,21 @@ defmodule PropertyDamage.Next.Step do
   `n` has key `{n, p}`, counted from 0, so the key of a leaf nests one
   level per expansion below the step's key, and the step's key itself is
   the key of the step's one leaf when it picks `parent()`. `assigns` is
-  the map the leaf would be sent with: the assigns of the step and of each
+  the map the leaf is sent with: the assigns of the step and of each
   entry above the leaf, merged with `Map.merge/2` from the step down, the
   leaf's own last. A `parent()` entry adds none of its own.
 
-  Execution does not run a step with leaves yet: `PropertyDamage.Next.run/1`
-  and `PropertyDamage.Next.replay/2` refuse a model whose specs have
-  alternatives.
+  `PropertyDamage.Next.run/1` and `PropertyDamage.Next.replay/2` send each
+  leaf in order, as its own call of `execute/3` with the leaf's command and
+  assigns, and store the leaf's real events under its key, where a
+  placeholder of a later leaf or step finds them. The drawn `command` of a
+  step with leaves is sent only as a leaf, when a node picks `parent()`.
+  A step without leaves sends its own command and assigns under its key.
+  The checks run after each leaf, and a failing leaf fails the run at its
+  step.
   """
 
-  @typedoc "A command PD would send for a step, with the assigns it would carry."
+  @typedoc "A command PD sends for a step, with the assigns it carries."
   @type leaf :: %{key: term(), command: struct(), assigns: map()}
 
   @enforce_keys [:key, :spec_id, :command]
