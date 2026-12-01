@@ -67,6 +67,20 @@ defmodule PropertyDamage.Next.ChecksTest do
     def observed(state, _root), do: state
   end
 
+  defmodule ComparedEveryStep do
+    @moduledoc false
+    use PropertyDamage.Model.Projection
+
+    @impl true
+    def init, do: %{}
+
+    @impl true
+    def apply(state, _event), do: state
+
+    @compare every: 1
+    def observed(state, _root), do: state
+  end
+
   defmodule BothRolesModel do
     @moduledoc false
     use PropertyDamage.Next.Model
@@ -107,6 +121,16 @@ defmodule PropertyDamage.Next.ChecksTest do
     def check_projections, do: [PropertyDamage.Next.ChecksTest.Compared]
   end
 
+  defmodule CompareEveryStepModel do
+    @moduledoc false
+    use PropertyDamage.Next.Model
+
+    def steps, do: StepSpec.normalize([PropertyDamage.Next.ChecksTest.Tick])
+    def simulator, do: F.NullSimulator
+    def command_sequence_projection, do: F.EmptyProjection
+    def check_projections, do: [PropertyDamage.Next.ChecksTest.ComparedEveryStep]
+  end
+
   setup do
     counter = :counters.new(1, [])
     :persistent_term.put({Counted, :calls}, counter)
@@ -142,5 +166,15 @@ defmodule PropertyDamage.Next.ChecksTest do
 
     assert %ArgumentError{} = error
     assert Exception.message(error) =~ inspect(Compared)
+  end
+
+  test "a check projection that declares @compare every: 1 is refused, naming the projection and function" do
+    error = Terms.raised(fn -> run(CompareEveryStepModel) end)
+
+    assert %ArgumentError{} = error
+    message = Exception.message(error)
+    assert message =~ "#{inspect(ComparedEveryStep)}.observed/2"
+    assert message =~ "declares @compare"
+    assert message =~ "not supported by this engine"
   end
 end

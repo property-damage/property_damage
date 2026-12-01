@@ -1,6 +1,6 @@
 # DR-073: A Model May State Paths, and Each Plan Then Runs Twice Against One Target
 
-**Status:** Accepted
+**Status:** Superseded by DR-075, which removes the second execution of a plan.
 **Date:** 2026-11-23
 
 ## Context
