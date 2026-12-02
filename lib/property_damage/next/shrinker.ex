@@ -118,6 +118,15 @@ defmodule PropertyDamage.Next.Shrinker do
   # exactly its plan's draws. The plan it rebuilds is executed once more,
   # and that execution is the failure returned.
   #
+  # An execution may answer the plan as run with a failure: the plan
+  # rebuilt after a leaf took another outcome its simulator listed, whose
+  # journal records that outcome. Wherever a plan becomes the best, the
+  # plan as run is adopted, with its draw keys from a rebuild, so later
+  # candidates are edits of the journal as run and keep its recorded
+  # outcomes. The shrinker never edits an outcome entry: one that a later
+  # edit makes stale is corrected by the execution, which takes the outcome
+  # the system answers.
+  #
   # Every execution after the plan that first failed counts as a shrink
   # run, the last one included, and there are at most `max_runs` of them.
   # When the budget ends inside pass 3a, the failing candidate of the phase
@@ -142,8 +151,9 @@ defmodule PropertyDamage.Next.Shrinker do
 
   @doc """
   Shrinks `best`. `build` rebuilds a plan from a journal and lists its draw
-  keys in order; `execute` runs a plan and answers `:ok` or
-  `{:error, step, reason}`. Returns `{best, runs}`; `search/4` also says
+  keys in order; `execute` runs a plan and answers `:ok`,
+  `{:error, step, reason}`, or `{:error, step, reason, plan_as_run}` when
+  the plan as run differs from the plan given. Returns `{best, runs}`; `search/4` also says
   what ended the search.
   """
   @spec shrink(best(), (Journal.t() -> {Plan.t(), [term()]}), (Plan.t() -> term()), pos_integer()) ::
@@ -591,12 +601,12 @@ defmodule PropertyDamage.Next.Shrinker do
   defp retry_kept(state, _journal, _plan, result), do: {result, state}
 
   defp executed_kept(state, plan, drawn) do
-    {result, state} = executed(state, plan)
+    {{result, ran}, state} = executed(state, plan)
 
     case result do
       {:error, step, reason} = failed ->
         if same_way?(failed, state.kept_search.base),
-          do: {{:failed, %{plan: plan, drawn: drawn, step: step, reason: reason}}, state},
+          do: {{:failed, adopted(state, plan, drawn, ran, step, reason)}, state},
           else: {:passed, state}
 
       _passed ->
@@ -1011,12 +1021,12 @@ defmodule PropertyDamage.Next.Shrinker do
   end
 
   defp judge(state, journal, plan, drawn, retry?) do
-    {result, state} = executed(state, plan)
+    {{result, ran}, state} = executed(state, plan)
 
     case result do
       {:error, step, reason} = failed ->
         if same_way?(failed, state.best),
-          do: {true, %{state | best: %{plan: plan, drawn: drawn, step: step, reason: reason}}},
+          do: {true, %{state | best: adopted(state, plan, drawn, ran, step, reason)}},
           else: retry(state, journal, plan, retry?)
 
       _passed ->
@@ -1057,18 +1067,31 @@ defmodule PropertyDamage.Next.Shrinker do
         do: {key, {:integer, bound, range}}
   end
 
-  # The execution of `plan`: the one the round already made of the same
-  # plan, or a new one, which spends a run.
+  # The execution of `plan`, as `{result, plan_as_run}`: the one the round
+  # already made of the same plan, or a new one, which spends a run.
   defp executed(state, plan) do
     case Map.fetch(state.ran, plan_id(plan)) do
-      {:ok, result} ->
-        {result, state}
+      {:ok, answer} ->
+        {answer, state}
 
       :error ->
         state = spend(state)
-        result = state.execute.(plan)
-        {result, %{state | ran: Map.put(state.ran, plan_id(plan), result)}}
+        answer = state.execute.(plan) |> as_run(plan)
+        {answer, %{state | ran: Map.put(state.ran, plan_id(plan), answer)}}
     end
+  end
+
+  defp as_run({:error, step, reason, %Plan{} = ran}, _plan), do: {{:error, step, reason}, ran}
+  defp as_run(result, plan), do: {result, plan}
+
+  # The best failure of an execution of `plan`: the plan as run, with the
+  # draw keys of its own rebuild when it is not `plan`.
+  defp adopted(_state, plan, drawn, plan, step, reason),
+    do: %{plan: plan, drawn: drawn, step: step, reason: reason}
+
+  defp adopted(state, _plan, _drawn, ran, step, reason) do
+    {_plan, drawn} = state.build.(ran.journal)
+    %{plan: ran, drawn: drawn, step: step, reason: reason}
   end
 
   defp plan_id(plan), do: {plan.steps, plan.schedule}
@@ -1175,10 +1198,10 @@ defmodule PropertyDamage.Next.Shrinker do
     runs = state.runs + 1
 
     final =
-      case state.execute.(plan) do
-        {:error, step, reason} = failed ->
+      case state.execute.(plan) |> as_run(plan) do
+        {{:error, step, reason} = failed, ran} ->
           if same_way?(failed, best),
-            do: %{plan: plan, drawn: drawn, step: step, reason: reason},
+            do: adopted(state, plan, drawn, ran, step, reason),
             else: best
 
         _passed ->

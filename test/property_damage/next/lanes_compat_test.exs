@@ -42,7 +42,7 @@ defmodule PropertyDamage.Next.LanesCompatTest do
   end
 
   defp content(journal) do
-    {@format, 3, content} = :erlang.binary_to_term(Journal.to_binary(journal))
+    {@format, 4, content} = :erlang.binary_to_term(Journal.to_binary(journal))
     content
   end
 
@@ -107,7 +107,7 @@ defmodule PropertyDamage.Next.LanesCompatTest do
     test "loads as a one-lane journal and replays" do
       journal = Next.plan(Lanes.Model, 5, max_steps: 6).journal
       content = Map.take(journal, [:seed, :max_steps, :entries, :fingerprint])
-      binary = :erlang.term_to_binary({@format, 3, content})
+      binary = :erlang.term_to_binary({@format, 4, content})
 
       loaded = Journal.from_binary(binary, model: Lanes.Model)
 

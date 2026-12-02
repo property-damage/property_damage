@@ -1,5 +1,5 @@
 defmodule PropertyDamage.Next.JournalV2Test do
-  # The saved journal's format, version 3 since version 2: the entry of a
+  # The saved journal's format, version 4 since the outcome entry: the entry of a
   # StreamData value holds its path, a slot can hold an empty pick, and the
   # journal records no origin. A replay runs on the model that saved the journal: it refuses a
   # changed spec list and says nothing about a changed generator.
@@ -13,8 +13,8 @@ defmodule PropertyDamage.Next.JournalV2Test do
 
   @format :property_damage_next_journal
 
-  test "a binary saved in format version 1 or 2 is refused, naming its version and version 3" do
-    for version <- [1, 2] do
+  test "a binary saved in format version 1, 2 or 3 is refused, naming its version and version 4" do
+    for version <- [1, 2, 3] do
       older =
         :erlang.term_to_binary(
           {@format, version, %{seed: 1, max_steps: 1, entries: %{}, fingerprint: nil}}
@@ -22,14 +22,14 @@ defmodule PropertyDamage.Next.JournalV2Test do
 
       error = assert_raise ArgumentError, fn -> Journal.from_binary(older) end
       assert error.message =~ "format version #{version};"
-      assert error.message =~ "loads version 3"
+      assert error.message =~ "loads version 4"
     end
   end
 
-  test "a saved journal is format version 3 and holds the seed, the slots, the entries and the fingerprint only" do
+  test "a saved journal is format version 4 and holds the seed, the slots, the entries and the fingerprint only" do
     journal = Next.plan(Model, 3, max_steps: 8).journal
 
-    assert {@format, 3, content} = journal |> Journal.to_binary() |> :erlang.binary_to_term()
+    assert {@format, 4, content} = journal |> Journal.to_binary() |> :erlang.binary_to_term()
     assert content |> Map.keys() |> Enum.sort() == [:entries, :fingerprint, :max_steps, :seed]
     assert content.entries == journal.entries
   end

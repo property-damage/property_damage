@@ -75,6 +75,17 @@ defmodule PropertyDamage.Next.Generation do
   # location of its key, and a stamped marker keeps its stamp: a marker the
   # model reads back from its predicted state names the step that drew it,
   # so execution gives it the same value there.
+  #
+  # A simulator may return `outcomes/1` for a command, listing several
+  # outcomes, each a list of events. The leaf assumes the outcome the journal
+  # records under `{leaf, :outcome}`, a positive integer counted from 1 in
+  # the listed order, and the first when it records none or records an
+  # index outside the listing; only an index above 1 is written back. The
+  # assumed outcome is the leaf's prediction, so the state, a later entry's
+  # `predicted` scope, its gates and the later draws all follow it; the
+  # plan's `outcomes` holds every listed outcome, for execution to compare
+  # the real events with the others. Each outcome is checked where
+  # `simulate/2` returns it, and a plan with two lanes refuses any.
 
   alias PropertyDamage.External
   alias PropertyDamage.Mint
@@ -86,6 +97,7 @@ defmodule PropertyDamage.Next.Generation do
     Gen,
     GeneratorCheck,
     Journal,
+    Outcomes,
     Placeholder,
     Plan,
     Scope,
@@ -123,7 +135,9 @@ defmodule PropertyDamage.Next.Generation do
       kept: [],
       eligible: MapSet.new(),
       predicted: %{},
-      nullable: MapSet.new()
+      nullable: MapSet.new(),
+      outcomes: %{},
+      lanes: Keyword.get(opts, :lanes, 1)
     }
 
     max_steps = Keyword.fetch!(opts, :max_steps)
@@ -138,7 +152,8 @@ defmodule PropertyDamage.Next.Generation do
       eligible: acc.eligible |> MapSet.to_list() |> Enum.sort(),
       schedule: schedule,
       predicted: acc.predicted,
-      nullable: acc.nullable
+      nullable: acc.nullable,
+      outcomes: acc.outcomes
     }
 
     {plan, Enum.reverse(acc.drawn)}
@@ -380,23 +395,118 @@ defmodule PropertyDamage.Next.Generation do
     {command, assigns, acc}
   end
 
+  # The simulator's prediction for the leaf `key`: a plain list is one
+  # outcome; an `outcomes/1` value lists several, and the leaf assumes the
+  # one the journal records under `{key, :outcome}`, the first when it
+  # records none. A recorded index outside the listing, which an edited
+  # journal can hold, assumes the first and is not written back. An index
+  # above 1 is written back, so the rebuilt journal keeps it.
   defp predict(command, key, acc) do
-    simulated = acc.simulator.simulate(command, acc.state)
+    {events, nullable, acc} =
+      case acc.simulator.simulate(command, acc.state) do
+        %Outcomes{listed: listed} ->
+          refuse_lanes!(acc, command)
+          listed = listed!(listed, command, key)
+          index = assumed(acc.journal, key, length(listed))
+          %{events: events, nullable: nullable} = Enum.at(listed, index - 1)
+          acc = if index > 1, do: put_entry(acc, {key, :outcome}, index), else: acc
+          {events, nullable, %{acc | outcomes: Map.put(acc.outcomes, key, listed)}}
 
+        predicted ->
+          plain!(predicted, command)
+          %{events: events, nullable: nullable} = marked(predicted, key)
+          {events, nullable, acc}
+      end
+
+    state = Enum.reduce(events, acc.state, &acc.projection.apply(&2, &1))
+
+    %{
+      acc
+      | state: state,
+        predicted: Map.put(acc.predicted, key, events),
+        nullable: MapSet.union(acc.nullable, nullable)
+    }
+  end
+
+  # One outcome as a plan holds it: its events with a placeholder for each
+  # external() marker, and the placeholders the system may answer nil for.
+  defp marked(predicted, key) do
     events =
-      simulated
+      predicted
       |> Enum.with_index()
       |> Enum.map(fn {event, index} -> mark_externals(event, key, index, []) end)
 
     nullable =
-      for {event, index} <- Enum.with_index(simulated),
+      for {event, index} <- Enum.with_index(predicted),
           path <- maybe_paths(event, []),
-          into: acc.nullable,
+          into: MapSet.new(),
           do: %Placeholder{step: key, event_index: index, path: Enum.reverse(path)}
 
-    state = Enum.reduce(events, acc.state, &acc.projection.apply(&2, &1))
-    %{acc | state: state, predicted: Map.put(acc.predicted, key, events), nullable: nullable}
+    %{events: events, nullable: nullable}
   end
+
+  defp assumed(journal, key, count) do
+    case Map.get(journal.entries, {key, :outcome}) do
+      index when is_integer(index) and index >= 1 and index <= count -> index
+      _none_or_outside -> 1
+    end
+  end
+
+  defp listed!([_ | _] = listed, command, key) do
+    module = command.__struct__
+
+    marked =
+      Enum.map(listed, fn
+        events when is_list(events) ->
+          plain!(events, command)
+          marked(events, key)
+
+        other ->
+          raise ArgumentError,
+                "#{inspect(module)}: each outcome given to outcomes/1 is a list of events, " <>
+                  "got: #{inspect(other)}"
+      end)
+
+    duplicate =
+      marked
+      |> Enum.map(& &1.events)
+      |> Enum.frequencies()
+      |> Enum.find(fn {_events, count} -> count > 1 end)
+
+    if duplicate do
+      raise ArgumentError,
+            "#{inspect(module)}: the simulator listed the outcome #{inspect(elem(duplicate, 0))} " <>
+              "more than once; each outcome given to outcomes/1 must differ from the others"
+    end
+
+    marked
+  end
+
+  defp listed!(other, command, _key) do
+    raise ArgumentError,
+          "#{inspect(command.__struct__)}: outcomes/1 takes a non-empty list of outcomes, " <>
+            "each a list of events, got: #{inspect(other)}"
+  end
+
+  # An `outcomes/1` value counts only as the whole result of `simulate/2`.
+  defp plain!(predicted, command) when is_list(predicted) do
+    if Enum.any?(predicted, &is_struct(&1, Outcomes)) do
+      raise ArgumentError,
+            "#{inspect(command.__struct__)}: the simulator returned outcomes/1 inside a list; " <>
+              "return it as the whole result of simulate/2"
+    end
+  end
+
+  defp plain!(_predicted, _command), do: :ok
+
+  defp refuse_lanes!(%{lanes: 2, model: model}, command) do
+    raise ArgumentError,
+          "#{inspect(model)} lists outcomes (the simulator returned outcomes/1 for " <>
+            "#{inspect(command.__struct__)}), and outcomes inside lanes are not supported yet; " <>
+            "run it with one lane."
+  end
+
+  defp refuse_lanes!(_acc, _command), do: :ok
 
   # --- Levels and leaves
 
@@ -850,7 +960,7 @@ defmodule PropertyDamage.Next.Generation do
   defp mark_list(tail, _position, _key, _index, _path), do: tail
 
   # The paths, innermost key first, of the maybe_external() markers in a
-  # simulated event: the placeholders generation puts there are the ones
+  # predicted event: the placeholders generation puts there are the ones
   # the system may answer nil for. It walks the event as mark_externals/4
   # does, so the two agree on every path.
   defp maybe_paths(value, path) do

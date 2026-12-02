@@ -93,6 +93,39 @@ defmodule PropertyDamage.Next do
   ]
 
   @doc """
+  Lists several outcomes a correct system may lead to for one command.
+
+  A simulator's `simulate/2` returns the predicted events of a command as
+  a list. When a correct system may answer one command in more than one
+  way, the simulator returns `outcomes([events_a, events_b, ...])`
+  instead, each element one outcome: a list of events. A plain list stays
+  one outcome.
+
+      import PropertyDamage.Next, only: [outcomes: 1]
+
+      def simulate(%Authorize{amount: amount}, _state),
+        do: outcomes([[%Authorized{amount: amount}], [%Declined{amount: amount}]])
+
+  Generation assumes one outcome per leaf: the one the journal records
+  for the leaf, or the first listed when it records none. The predicted
+  state, the `predicted` of a later entry's `PropertyDamage.Next.Scope`,
+  the `when:` gates and the later draws all follow the assumed outcome.
+  When the real events of a leaf differ from the assumed outcome and match
+  another listed one, the first such in the listed order, PD records that
+  outcome in the journal under `{leaf_key, :outcome}`, its index counted
+  from 1, rebuilds the rest of the plan from that journal and goes on with
+  the next leaf; no leaf is sent twice (see `run/1`).
+
+  Generation raises `ArgumentError`, naming the command module, for an
+  empty list, for an element that is not a list, for two outcomes equal as
+  predictions, and for an `outcomes/1` value inside the returned list
+  rather than returned as the whole result. A plan with two lanes of a
+  model whose simulator returns `outcomes/1` raises `ArgumentError` too.
+  """
+  @spec outcomes([[struct()]]) :: PropertyDamage.Next.Outcomes.t()
+  def outcomes(listed), do: %PropertyDamage.Next.Outcomes{listed: listed}
+
+  @doc """
   Builds the plan of `model` from a seed, or rebuilds it from a journal.
 
   From a seed, every draw is fresh and the plan's journal records each one.
@@ -205,6 +238,26 @@ defmodule PropertyDamage.Next do
   simulator is wrong. A leaf whose call fails is not compared, and leaves
   inside lanes are not compared yet.
 
+  A simulator may list several outcomes for a command with `outcomes/1`.
+  The plan predicts the outcome the leaf assumes, the first listed unless
+  the journal records another. When the real events differ from it and
+  match another listed outcome, the first such in the listed order, PD
+  records that outcome in the plan's journal under `{leaf_key, :outcome}`,
+  rebuilds the plan from that journal, as `plan/3` would, and goes on with
+  the rebuilt plan's next leaf: the leaves already sent stay as they were,
+  no leaf is sent twice, and the steps after the leaf follow the outcome
+  taken (a `when:` evaluated again, a stored pick no longer offered
+  withdrawing its slot). The rebuilt plan is the same plan as run: it
+  counts once against `:max_plans` and has the same `:max_steps` slots.
+  When the real events match no listed outcome, the leaf fails with
+  `{:events_differ, leaf_key, predicted, real}`, `predicted` being the
+  outcome PD assumed. A leaf whose call fails takes no other outcome. A
+  model whose simulator returns `outcomes/1` runs with one lane only: a
+  plan with two lanes in which a leaf's simulator returns it raises
+  `ArgumentError` when the plan is built, before any of its leaves runs.
+  The check sits where generation meets the simulator's answer, so the
+  plans built before the first such plan have already run.
+
   With `lanes: 2`, the prefix steps run first, each to completion, and
   then the two lanes' steps run interleaved as the plan's schedule says,
   one point at a time. Each lane runs its leaves in order, and the other
@@ -221,13 +274,16 @@ defmodule PropertyDamage.Next do
   Returns `{:ok, report}` when every plan passed, or
   `{:error, %PropertyDamage.Next.Failure{}}` for the first plan that
   failed, shrunk unless `shrink: false`; its journal replays the final
-  plan with `replay/2`. Both carry a `PropertyDamage.Next.Report`: for a
+  plan with `replay/2`. The failure's plan and journal are the plan as run
+  and its journal, with the outcomes its leaves took recorded, both with
+  and without a shrink. Both carry a `PropertyDamage.Next.Report`: for a
   failure, in its `report` field. The report holds the plan count, the
   withdrawn slots, the `kept` sites where PD's engine drew a dependent
   StreamData generator it cannot fit (see `PropertyDamage.Next.Engine`; a
   warning names each site once per run), the specs each layer changed, the
-  specs the search never drew, and, per target, how many leaves set each
-  assign and how often the adapter acknowledged it.
+  specs the search never drew, per target, how many leaves set each
+  assign and how often the adapter acknowledged it, and per listed
+  outcome how many compared leaves matched it.
   `PropertyDamage.Next.Report.format/1` renders it as text.
 
   A run whose plans all passed still fails in two cases, each a
@@ -242,7 +298,7 @@ defmodule PropertyDamage.Next do
     * `never_drawn: :fail` is given and the search never drew some spec.
       The reason is `{:never_drawn, rows}`
 
-  The shrink edits the failing plan's journal and rebuilds each candidate
+  The shrink edits the failing plan's journal as run and rebuilds each candidate
   plan from the edited journal by generation, so every candidate is a plan
   the model can build; each is executed. It removes steps in blocks,
   lowers values (an integer to its lower bound first, then by bisection; a
@@ -265,7 +321,9 @@ defmodule PropertyDamage.Next do
   or for a difference of events the same kind of difference (the count of
   events, the module of an event, or its fields), at the same step or an
   earlier one; a difference at another leaf of the same step is at the
-  same step. The shrink's executions compare events as the run does.
+  same step. The shrink's executions compare events, and take other listed
+  outcomes, as the run does; a candidate that fails is held as its plan as
+  run, so the recorded outcomes stay in every later candidate.
   The same run gives the same final plan and the same number of shrink
   runs.
 
@@ -333,12 +391,12 @@ defmodule PropertyDamage.Next do
     ignored = ignored!(opts[:ignored_assigns], specs)
     projections = Checks.load!(model)
     table = AssignCounts.new()
-    execution_opts = [ignored: ignored]
+    execution_opts = [ignored: ignored, rebuild: &build(model, specs, &1, plan_opts)]
 
     try do
       searched =
         search(model, specs, seed, max_plans, plan_opts, table, fn plan, counts ->
-          Execution.run(
+          Execution.as_run(
             plan,
             adapter,
             opts[:config],
@@ -359,7 +417,7 @@ defmodule PropertyDamage.Next do
         ignored: ignored,
         adapter: adapter,
         counts: counts,
-        execute: &Execution.run(&1, adapter, opts[:config], projections, execution_opts)
+        execute: &Execution.as_run(&1, adapter, opts[:config], projections, execution_opts)
       }
 
       finish(searched, ctx)
@@ -368,20 +426,67 @@ defmodule PropertyDamage.Next do
     end
   end
 
+  # Each plan is executed once; a plan rebuilt during its execution, after
+  # a leaf took another listed outcome, is that same plan as run, so it
+  # counts once. What the search has seen comes from the plan as run.
   defp search(model, specs, seed, max_plans, plan_opts, table, execute) do
-    seen = %{plans: 0, warned: [], drawn: MapSet.new(), eligible: MapSet.new(), withdrawn: []}
+    seen = %{
+      plans: 0,
+      warned: [],
+      drawn: MapSet.new(),
+      eligible: MapSet.new(),
+      withdrawn: [],
+      outcomes: %{}
+    }
 
-    Enum.reduce_while(1..max_plans, seen, fn number, seen ->
+    Enum.reduce_while(1..max_plans, seen, fn number, before ->
       {plan, drawn} = trace(model, specs, plan_seed(seed, number), plan_opts)
-      seen = observe(seen, plan, number)
+      seen = observe(before, plan, number)
 
       case execute.(plan, table) do
-        :ok ->
-          {:cont, seen}
+        {:ok, ran} ->
+          {:cont, observe_run(seen, before, plan, ran, number)}
 
-        {:error, step, reason, sent} ->
-          {:halt, {%{plan: plan, drawn: drawn, step: step, reason: reason, sent: sent}, seen}}
+        {:error, step, reason, sent, ran} ->
+          seen = observe_run(seen, before, plan, ran, number)
+
+          drawn =
+            if ran.plan == plan,
+              do: drawn,
+              else: model |> trace(specs, ran.plan.journal, plan_opts) |> elem(1)
+
+          {:halt, {%{plan: ran.plan, drawn: drawn, step: step, reason: reason, sent: sent}, seen}}
       end
+    end)
+  end
+
+  # What the search has seen once plan `number` ran: a plan rebuilt during
+  # its execution replaces the plan it was built as in the withdrawn slots,
+  # and adds its own kept sites and specs; the outcome rows of its compared
+  # leaves are counted.
+  defp observe_run(seen, before, plan, ran, number) do
+    seen =
+      if ran.plan == plan,
+        do: seen,
+        else: observe(%{seen | withdrawn: before.withdrawn}, ran.plan, number)
+
+    %{seen | outcomes: Enum.reduce(ran.outcomes, seen.outcomes, &count_outcomes/2)}
+  end
+
+  # One compared leaf whose simulator listed outcomes: a row for each
+  # outcome it listed, and one more count for the outcome it matched.
+  defp count_outcomes(%{command: command, listed: listed, index: index}, counted) do
+    listed
+    |> Enum.with_index(1)
+    |> Enum.reduce(counted, fn {events, outcome}, counted ->
+      add = if outcome == index, do: 1, else: 0
+
+      Map.update(
+        counted,
+        {command, outcome},
+        %{events: events, count: add},
+        &%{&1 | count: &1.count + add}
+      )
     end)
   end
 
@@ -450,7 +555,13 @@ defmodule PropertyDamage.Next do
       kept: seen.warned,
       layers: Report.layers(ctx.specs),
       never_drawn: never_drawn,
-      assigns: Map.put_new(ctx.counts, ctx.adapter, [])
+      assigns: Map.put_new(ctx.counts, ctx.adapter, []),
+      outcomes:
+        seen.outcomes
+        |> Enum.sort_by(&elem(&1, 0))
+        |> Enum.map(fn {{command, outcome}, %{events: events, count: count}} ->
+          %{command: command, outcome: outcome, events: events, count: count}
+        end)
     }
   end
 
@@ -479,9 +590,9 @@ defmodule PropertyDamage.Next do
   # once per candidate, so the sites warned about so far and the raises
   # counted so far live in the process dictionary for the length of the
   # shrink. The shrinker reads an execution as `:ok` or
-  # `{:error, step, reason}`, so the assigns each failing candidate's leaf
-  # was sent live there too, by plan, and the final plan's go to its
-  # failure.
+  # `{:error, step, reason, plan_as_run}`, so the assigns each failing
+  # candidate's leaf was sent live there too, by the plan as run, which is
+  # the plan the shrinker adopts, and the final plan's go to its failure.
   defp shrink(found, build, execute, max_shrink_runs, warned) do
     slot = {__MODULE__, :warned, make_ref()}
     sent_slot = {__MODULE__, :sent, make_ref()}
@@ -497,11 +608,11 @@ defmodule PropertyDamage.Next do
 
     execute = fn plan ->
       case execute.(plan) do
-        {:error, step, reason, sent} ->
-          Process.put(sent_slot, Map.put(Process.get(sent_slot), plan_id(plan), sent))
-          {:error, step, reason}
+        {:error, step, reason, sent, ran} ->
+          Process.put(sent_slot, Map.put(Process.get(sent_slot), plan_id(ran.plan), sent))
+          {:error, step, reason, ran.plan}
 
-        :ok ->
+        {:ok, _ran} ->
           :ok
       end
     end
@@ -554,9 +665,16 @@ defmodule PropertyDamage.Next do
   The plan is built as `plan/3` rebuilds it, so a journal saved from a
   failure gives back the failing plan. A journal recorded on a different
   spec list raises `PropertyDamage.Next.ModelChangedError` before the
-  adapter is called. Returns `{:ok, %{plans: 1, kept: kept}}` or
-  `{:error, %PropertyDamage.Next.Failure{}}` with `plan_number` 1. `kept`
-  in either lists the plan's kept sites, as for `run/1`.
+  adapter is called. Returns `{:ok, %{plans: 1, kept: kept, journal:
+  journal}}` or `{:error, %PropertyDamage.Next.Failure{}}` with
+  `plan_number` 1. `kept` in either lists the plan's kept sites, as for
+  `run/1`.
+
+  The plan starts from the outcomes the journal records (see `outcomes/1`),
+  and a leaf whose real events match another listed outcome takes it as in
+  `run/1`: the plan is rebuilt and the replay goes on. `journal` is the
+  journal as run, with the outcomes taken recorded, and a failure's
+  `journal` and `plan` are the journal and plan as run.
 
   Options, as for `run/1`:
 
@@ -583,7 +701,7 @@ defmodule PropertyDamage.Next do
   against a system that answers the same way.
   """
   @spec replay(Journal.t() | binary(), keyword()) ::
-          {:ok, %{plans: 1, kept: [map()]}} | {:error, Failure.t()}
+          {:ok, %{plans: 1, kept: [map()], journal: Journal.t()}} | {:error, Failure.t()}
   def replay(binary, opts) when is_binary(binary) do
     model = opts |> Keyword.validate!(@replay_opts) |> module!(:model)
     binary |> Journal.from_binary(model: model) |> replay(opts)
@@ -606,14 +724,15 @@ defmodule PropertyDamage.Next do
     plan = build(model, specs, journal, plan_opts)
     kept = warn(plan.kept, [])
     projections = Checks.load!(model)
+    execution_opts = [ignored: ignored, rebuild: &build(model, specs, &1, plan_opts)]
 
-    case Execution.run(plan, adapter, validated[:config], projections, ignored: ignored) do
-      :ok ->
-        {:ok, %{plans: 1, kept: kept}}
+    case Execution.as_run(plan, adapter, validated[:config], projections, execution_opts) do
+      {:ok, ran} ->
+        {:ok, %{plans: 1, kept: warn(ran.plan.kept, kept), journal: ran.plan.journal}}
 
-      {:error, step, reason, sent} ->
-        found = %{plan: plan, step: step, reason: reason, sent: sent}
-        {:error, %{failure(found, 1, found, 0, 0) | kept: kept}}
+      {:error, step, reason, sent, ran} ->
+        found = %{plan: ran.plan, step: step, reason: reason, sent: sent}
+        {:error, %{failure(found, 1, found, 0, 0) | kept: warn(ran.plan.kept, kept)}}
     end
   end
 

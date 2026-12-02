@@ -87,7 +87,7 @@ defmodule PropertyDamage.Next.LedgerDomainsTest do
     rows
   end
 
-  # Puts a placeholder where a simulated event holds an external value, as
+  # Puts a placeholder where a predicted event holds an external value, as
   # generation does, so a later command's pick of that value compares equal.
   defp mark_externals(events, key) do
     events

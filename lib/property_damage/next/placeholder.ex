@@ -2,7 +2,7 @@ defmodule PropertyDamage.Next.Placeholder do
   @moduledoc """
   A value the system under test mints, as the predicted state holds it.
 
-  When a simulated event has a field marked `PropertyDamage.external()` or
+  When a predicted event has a field marked `PropertyDamage.external()` or
   `PropertyDamage.maybe_external()`, generation puts a placeholder there, so later commands can name the value
   before it exists (for example a payment id picked with `member_of/1`). A
   placeholder is identified by `step`, the key of the command that produced

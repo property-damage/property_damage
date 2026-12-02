@@ -3,8 +3,11 @@ defmodule PropertyDamage.Next.Failure do
   A failed run: which plan failed, at which step, and why.
 
   `plan_number` counts the run's plans from 1 and `seed` is the seed of the
-  plan that failed first. `plan` and `journal` are the final plan and the
-  draws it was built from, `withdrawn` lists the slots withdrawn while
+  plan that failed first. `plan` and `journal` are the final plan as run
+  and its journal: when a leaf took an outcome its simulator listed with
+  `PropertyDamage.Next.outcomes/1` other than the one assumed, the plan
+  rebuilt from the journal that records it (see `PropertyDamage.Next.run/1`),
+  so the journal replays to the same plan; `withdrawn` lists the slots withdrawn while
   building it, `step` is the key of its failing step, and `reason` is
   `{:check, name, message}`, `{:adapter_error, term}`, `{:raise, exception}`
   or `{:events_differ, leaf_key, predicted, real}`. A step fails at its
@@ -36,8 +39,8 @@ defmodule PropertyDamage.Next.Failure do
   `max_shrink_runs`, so the plan may shrink further, `:done` when the
   shrink found no smaller plan to try, and `nil` when nothing was shrunk.
   `original` holds the `plan`, `journal`, `step`, `reason` and `withdrawn`
-  of the plan that failed first; without a shrink they equal the final
-  ones.
+  of the plan that failed first, its plan and journal as run; without a
+  shrink they equal the final ones.
 
   A run can also fail with no plan failing. After the search,
   `reason` is `{:unacknowledged_assigns, rows}` when an assign some step set
@@ -114,7 +117,11 @@ defmodule PropertyDamage.Next.Failure do
   indented line per assign with its key and the value the adapter
   received, and then "If a correct system hides this data, the system is
   wrong; if not, the data belongs in the command." No other reason prints
-  these lines. Then comes one line per step of the final plan, its key and
+  these lines. For a leaf whose simulator listed more than one outcome
+  with `PropertyDamage.Next.outcomes/1`, the next line says: "The
+  simulator listed N outcomes for this leaf and the real events match none
+  of them; the predicted events above are the outcome PD assumed." Then
+  comes one line per step of the final plan, its key and
   its drawn command. Below a step with
   leaves, one line per leaf in the order they run, indented further, gives
   the leaf's key and its command as generation drew it, placeholders
@@ -142,9 +149,9 @@ defmodule PropertyDamage.Next.Failure do
   # A difference of events says that PD cannot tell which side is wrong,
   # and lists the assigns the leaf was sent, since data that reaches the
   # system only as an assign may explain the real events.
-  defp difference(%__MODULE__{reason: {:events_differ, _key, _predicted, _real}} = failure) do
+  defp difference(%__MODULE__{reason: {:events_differ, key, _predicted, _real}} = failure) do
     ["Either the system under test or the simulator is wrong; PD cannot tell which."] ++
-      sent(failure.sent_assigns)
+      sent(failure.sent_assigns) ++ listed(failure.plan, key)
   end
 
   defp difference(_failure), do: []
@@ -163,6 +170,21 @@ defmodule PropertyDamage.Next.Failure do
   end
 
   defp sent(_assigns), do: []
+
+  # A leaf whose simulator listed more than one outcome failed because its
+  # real events match none of them.
+  defp listed(plan, key) do
+    case Map.get(plan.outcomes, key, []) do
+      [_, _ | _] = listed ->
+        [
+          "The simulator listed #{length(listed)} outcomes for this leaf and the real events " <>
+            "match none of them; the predicted events above are the outcome PD assumed."
+        ]
+
+      _one_or_none ->
+        []
+    end
+  end
 
   defp notice(%__MODULE__{shrink_ended: :cap, shrink_runs: runs}),
     do: ["Shrinking stopped at #{runs} runs (max_shrink_runs). The plan may shrink further."]

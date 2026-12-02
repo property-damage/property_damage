@@ -1,6 +1,6 @@
 # DR-084: The New Engine Always Compares Each Leaf's Events, and a Field Marked `external()` Must Be Minted
 
-**Status:** Accepted. Amends DR-078: decisions 6 and 7 are replaced, decision 8 gains the nil rule, and the alternative "Compare by default" is no longer rejected.
+**Status:** Accepted. Amends DR-078: decisions 6 and 7 are replaced, decision 8 gains the nil rule, and the alternative "Compare by default" is no longer rejected. Amended by DR-085: the always-on comparison tries each listed outcome in order, and a leaf that matches none fails with the assumed outcome as its prediction.
 **Date:** 2026-12-02
 
 ## Context

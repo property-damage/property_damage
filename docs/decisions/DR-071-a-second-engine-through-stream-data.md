@@ -1,6 +1,6 @@
 # DR-071: A Second Engine Draws Every Value Through StreamData from a Recording Source
 
-**Status:** Accepted
+**Status:** Accepted. Amended by DR-085: the journal format moves to version 4 for the outcome entry `{leaf_key, :outcome}`, and versions 1 to 3 are refused.
 **Date:** 2026-11-23
 
 ## Context

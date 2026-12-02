@@ -41,6 +41,24 @@ defmodule PropertyDamage.Next.Execution do
   # lane was predicted as if the other did not run, so nothing inside the
   # lanes is compared. A leaf whose call fails is not compared.
   #
+  # A leaf whose simulator listed outcomes (`Plan.outcomes`) is predicted
+  # with the outcome it assumed. When its real events differ from that
+  # outcome, they are compared by the same rule with each other listed
+  # outcome in the listed order, and the first that matches is taken: the
+  # plan's journal records it under `{leaf, :outcome}` (an index counted
+  # from 1; the first listed outcome is recorded by having no entry), the
+  # plan is rebuilt from that journal by the `:rebuild` function the caller
+  # gives, and the execution goes on with the rebuilt plan's first leaf not
+  # yet sent. No leaf is sent twice. The rebuilt plan must start with the
+  # leaves already sent, with the same keys and commands, and predict the
+  # taken outcome for the leaf; anything else raises. The real events
+  # already stored stay, so a placeholder of a leaf already run resolves as
+  # before. Only a plan with one lane can hold listed outcomes, since
+  # generation refuses them in a plan with two. When the real events match
+  # no listed outcome, the leaf fails with the assumed outcome as its
+  # prediction. `as_run/5` answers the plan as run, and one row per
+  # compared leaf with listed outcomes naming the outcome it matched.
+  #
   # Before a leaf reaches the adapter, its command and assigns are made
   # concrete. A placeholder becomes the value the system minted: the field at
   # the placeholder's path in the real event at its index, among the events
@@ -96,18 +114,59 @@ defmodule PropertyDamage.Next.Execution do
   @spec run(Plan.t(), module(), term(), [module()], keyword()) ::
           :ok | {:error, term(), reason(), map() | nil}
   def run(%Plan{} = plan, adapter, config, projections, opts \\ []) do
+    case as_run(plan, adapter, config, projections, opts) do
+      {:ok, _ran} -> :ok
+      {:error, step, reason, sent, _ran} -> {:error, step, reason, sent}
+    end
+  end
+
+  @typedoc """
+  What an execution ran: the plan as run, and one row per compared leaf
+  whose simulator listed outcomes, in the order the leaves ran. A row
+  names the leaf's command module, the event modules of each listed
+  outcome, and the index of the outcome the real events matched, counted
+  from 1, or `nil` when they matched none.
+  """
+  @type ran :: %{
+          plan: Plan.t(),
+          outcomes: [%{command: module(), listed: [[module()]], index: pos_integer() | nil}]
+        }
+
+  @doc """
+  As `run/5`, but answers what the execution ran with the result:
+  `{:ok, ran}` or `{:error, step_key, reason, sent, ran}`. `ran.plan` is
+  the plan as run: `plan` itself, or the plan rebuilt from the journal
+  after a leaf took another listed outcome, whose journal records that
+  outcome.
+
+  A leaf whose simulator listed outcomes (see `PropertyDamage.Next.Plan`)
+  and whose real events differ from the outcome it assumed is compared with
+  the other listed outcomes, in the listed order. On the first that
+  matches, the outcome is recorded in the plan's journal, the plan is
+  rebuilt with the `:rebuild` option, a function from a journal to its
+  plan, and the execution goes on with the rebuilt plan's next leaf. The
+  rebuilt plan must start with the leaves already sent, with the same keys
+  and commands, and predict the matched outcome for the leaf; anything
+  else raises, as a fault of the engine.
+  """
+  @spec as_run(Plan.t(), module(), term(), [module()], keyword()) ::
+          {:ok, ran()} | {:error, term(), reason(), map() | nil, ran()}
+  def as_run(%Plan{} = plan, adapter, config, projections, opts \\ []) do
     checks = Checks.init(projections)
 
     result =
       with_context(adapter, config, fn context ->
-        execute(plan, open(plan, adapter, context, checks, opts))
+        execute(open(plan, adapter, context, checks, opts))
       end)
 
     case result do
-      {:error, step, reason} -> {:error, step, reason, nil}
-      other -> other
+      {:ok, run} -> {:ok, ran(run)}
+      {:error, step, reason, sent, run} -> {:error, step, reason, sent, ran(run)}
+      {:error, nil, reason} -> {:error, nil, reason, nil, %{plan: plan, outcomes: []}}
     end
   end
+
+  defp ran(run), do: %{plan: run.plan, outcomes: Enum.reverse(run.taken)}
 
   # Calls `fun` with a context the adapter set up, and tears it down after.
   defp with_context(adapter, config, fun) do
@@ -125,8 +184,11 @@ defmodule PropertyDamage.Next.Execution do
   end
 
   # One execution: its own context, checks, nonce, the events its leaves
-  # returned, the plan's predictions, and the placeholders that accept a
-  # real nil.
+  # returned, the plan as run with its predictions and the placeholders
+  # that accept a real nil, the leaves sent so far (newest first), the
+  # outcome rows of the compared leaves (newest first), the function that
+  # rebuilds a plan from a journal, and, right after a rebuild, the prefix
+  # leaves of the rebuilt plan still to run.
   defp open(plan, adapter, context, checks, opts) do
     %{
       adapter: adapter,
@@ -136,8 +198,13 @@ defmodule PropertyDamage.Next.Execution do
       checks: checks,
       ignored: Keyword.get(opts, :ignored, []),
       counts: Keyword.get(opts, :counts),
+      plan: plan,
       predicted: plan.predicted,
-      nullable: plan.nullable
+      nullable: plan.nullable,
+      done: [],
+      taken: [],
+      rebuild: Keyword.get(opts, :rebuild),
+      rebuilt: nil
     }
   end
 
@@ -177,10 +244,14 @@ defmodule PropertyDamage.Next.Execution do
 
   # --- The steps
 
-  defp execute(%Plan{steps: steps, schedule: schedule, journal: journal}, run) do
-    {prefix, lane_one, lane_two} = split(steps)
+  # Runs the prefix, then the lanes of the plan as run. Answers
+  # `{:ok, run}` or `{:error, step, reason, sent, run}`.
+  defp execute(run) do
+    {prefix, _lane_one, _lane_two} = split(run.plan.steps)
 
-    with {:ok, run} <- prefix(prefix, run) do
+    with {:ok, run} <- prefix(prefix_leaves(prefix), run) do
+      %Plan{steps: steps, schedule: schedule, journal: journal} = run.plan
+      {_prefix, lane_one, lane_two} = split(steps)
       yields = if journal.lanes, do: journal.lanes.yields, else: 0
       ctx = %{positions: positions(schedule, yields), yields: yields}
       lanes = %{1 => {lane_leaves(lane_one), nil}, 2 => {lane_leaves(lane_two), nil}}
@@ -193,29 +264,22 @@ defmodule PropertyDamage.Next.Execution do
     {lane.(0), lane.(1), lane.(2)}
   end
 
-  # Prefix steps run one after another, each driven to completion. A
-  # failure is `{:error, key, reason}`, or `{:error, key, reason, sent}`
-  # for a leaf that completed and then failed.
+  # The leaves of the prefix steps in run order, each with its step's key.
+  defp prefix_leaves(steps),
+    do: for(%Step{key: key} = step <- steps, leaf <- leaves(step), do: {leaf, key})
+
+  # Prefix leaves run one after another, each driven to completion, and the
+  # first that fails stops the execution. After a leaf that took another
+  # listed outcome, the leaves still to run are those of the rebuilt plan.
   defp prefix([], run), do: {:ok, run}
 
-  defp prefix([step | rest], run) do
-    case whole(step, run) do
-      {:ok, run} -> prefix(rest, run)
-      failed -> failed
+  defp prefix([{leaf, step} | rest], run) do
+    case drive(start(leaf, step, run), run) do
+      {:ok, %{rebuilt: nil} = run} -> prefix(rest, run)
+      {:ok, %{rebuilt: left} = run} -> prefix(left, %{run | rebuilt: nil})
+      {:error, key, reason} -> {:error, key, reason, nil, run}
+      {:error, _step, _reason, _sent, _run} = failed -> failed
     end
-  end
-
-  # Runs the leaves of `step` in order, each driven to completion, and
-  # stops at the first that fails.
-  defp whole(%Step{key: key} = step, run) do
-    step
-    |> leaves()
-    |> Enum.reduce_while({:ok, run}, fn leaf, {:ok, run} ->
-      case drive(start(leaf, key, run), run) do
-        {:ok, run} -> {:cont, {:ok, run}}
-        failed -> {:halt, failed}
-      end
-    end)
   end
 
   # The commands a step sends: its leaves, or for a step without leaves
@@ -256,7 +320,7 @@ defmodule PropertyDamage.Next.Execution do
   # sits at or after the position the schedule gives that lane-1 point.
   defp interleave(lanes, run, ctx) do
     case {next_point(lanes[1]), next_point(lanes[2])} do
-      {nil, nil} -> :ok
+      {nil, nil} -> {:ok, run}
       {nil, _point} -> turn(2, lanes, run, ctx)
       {_point, nil} -> turn(1, lanes, run, ctx)
       {one, two} -> turn(if(runs_first?(one, two, ctx), do: 1, else: 2), lanes, run, ctx)
@@ -289,7 +353,7 @@ defmodule PropertyDamage.Next.Execution do
 
     case answer do
       {:open, %{step: step, point: point}} when point > ctx.yields + 1 ->
-        {:error, step, {:raise, too_many_yields(run.adapter, ctx.yields)}}
+        {:error, step, {:raise, too_many_yields(run.adapter, ctx.yields)}, nil, run}
 
       {:open, open} ->
         interleave(Map.put(lanes, lane, {rest, {leaf, open}}), run, ctx)
@@ -300,7 +364,7 @@ defmodule PropertyDamage.Next.Execution do
         end
 
       {:error, key, reason} ->
-        {:error, key, reason}
+        {:error, key, reason, nil, run}
     end
   end
 
@@ -315,15 +379,16 @@ defmodule PropertyDamage.Next.Execution do
   # The first point of a leaf of step `step`, or of a step without leaves:
   # its command and assigns made concrete, the running step built, and
   # `execute/3` called with it running.
-  defp start(%{key: key, command: command, assigns: assigns}, step, run) do
+  defp start(%{key: key, command: leaf_command, assigns: assigns}, step, run) do
     point(step, fn ->
-      command = concrete(command, key, [:command], run)
+      command = concrete(leaf_command, key, [:command], run)
       assigns = concrete(assigns, key, [:assigns], run)
       running = running(run, command, assigns)
 
       open = %{
         key: key,
         step: step,
+        planned: leaf_command,
         command: command,
         assigns: assigns,
         running: running,
@@ -374,33 +439,38 @@ defmodule PropertyDamage.Next.Execution do
   # A completed leaf: its events stored for the placeholders that name
   # them, compared with its prediction, then folded and checked with the
   # leaf's command. A failure names the leaf's step and the assigns the
-  # adapter received for the leaf.
-  defp complete(%{key: key, step: step, command: command, assigns: assigns}, events, run) do
-    run = %{run | events: Map.put(run.events, key, events)}
+  # adapter received for the leaf, and carries the execution so far.
+  defp complete(%{key: key, step: step, command: command, assigns: assigns} = open, events, run) do
+    run = %{
+      run
+      | events: Map.put(run.events, key, events),
+        done: [{key, open.planned} | run.done]
+    }
 
     # The comparison sits outside the rescue below: a plan without a
-    # prediction for the leaf is a fault of the engine, not of the system.
+    # prediction for the leaf, or a rebuild that changes what already ran,
+    # is a fault of the engine, not of the system.
     result =
       case compare(run, step, key, events) do
-        :ok -> fold(run, step, command, events)
-        {:error, reason} -> {:error, step, reason}
+        {:ok, run} -> fold(run, step, command, events)
+        {:error, reason, run} -> {:error, step, reason, run}
       end
 
     case result do
       {:ok, run} -> {:ok, run}
-      {:error, step, reason} -> {:error, step, reason, assigns}
+      {:error, step, reason, run} -> {:error, step, reason, assigns, run}
     end
   end
 
   defp fold(run, step, command, events) do
     case Checks.step(run.checks, command, events) do
       {:ok, checks} -> {:ok, %{run | checks: checks}}
-      {:error, reason} -> {:error, step, reason}
+      {:error, reason} -> {:error, step, reason, run}
     end
   rescue
-    exception -> {:error, step, {:raise, exception}}
+    exception -> {:error, step, {:raise, exception}, run}
   catch
-    kind, reason -> {:error, step, {:raise, caught(kind, reason)}}
+    kind, reason -> {:error, step, {:raise, caught(kind, reason)}, run}
   end
 
   # --- The comparison
@@ -424,14 +494,116 @@ defmodule PropertyDamage.Next.Execution do
     end
   end
 
+  # Answers `{:ok, run}` or `{:error, reason, run}`. A leaf whose simulator
+  # listed outcomes and whose real events differ from the assumed one takes
+  # the first other listed outcome they match, and fails only when they
+  # match none.
   defp compare(run, step, key, real) do
     case compared(run, step, key) do
       :skip ->
-        :ok
+        {:ok, run}
 
       {:compare, predicted, reason} ->
-        if same?(predicted, real, run), do: :ok, else: {:error, reason.(real)}
+        listed = Map.get(run.plan.outcomes, key)
+
+        cond do
+          same?(predicted, real, run) ->
+            {:ok, taken(run, key, listed, assumed(listed, predicted))}
+
+          listed == nil ->
+            {:error, reason.(real), run}
+
+          index = other(listed, key, predicted, real, run) ->
+            {:ok, run |> taken(key, listed, index) |> take(key, index)}
+
+          true ->
+            {:error, reason.(real), taken(run, key, listed, nil)}
+        end
     end
+  end
+
+  # The index, from 1, of the outcome a leaf assumed: the listed outcome
+  # equal to its prediction.
+  defp assumed(nil, _predicted), do: nil
+  defp assumed(listed, predicted), do: Enum.find_index(listed, &(&1.events == predicted)) + 1
+
+  # The index of the first other listed outcome the real events match, each
+  # compared by the same rule, with its own placeholders that accept nil in
+  # place of the assumed outcome's.
+  defp other(listed, key, predicted, real, run) do
+    others = MapSet.reject(run.nullable, &(&1.step == key))
+
+    listed
+    |> Enum.with_index(1)
+    |> Enum.find_value(fn {%{events: events, nullable: nullable}, index} ->
+      run = %{run | nullable: MapSet.union(others, nullable)}
+      if events != predicted and same?(events, real, run), do: index
+    end)
+  end
+
+  # The row of a compared leaf whose simulator listed outcomes.
+  defp taken(run, _key, nil, _index), do: run
+
+  defp taken(run, key, listed, index) do
+    {_key, command} = List.keyfind(run.done, key, 0)
+
+    row = %{
+      command: command.__struct__,
+      listed: Enum.map(listed, fn %{events: events} -> Enum.map(events, &module_of/1) end),
+      index: index
+    }
+
+    %{run | taken: [row | run.taken]}
+  end
+
+  defp module_of(%module{}), do: module
+  defp module_of(other), do: other
+
+  # Leaf `key` took listed outcome `index`: the journal records it (no entry
+  # for the first), the plan is rebuilt from that journal, and the prefix
+  # leaves of the rebuilt plan after the leaves already sent are the ones
+  # still to run. The rebuilt plan must hold the leaves already sent, with
+  # the same keys and commands, and predict the outcome taken.
+  defp take(run, key, index) do
+    journal = run.plan.journal
+
+    entries =
+      if index == 1,
+        do: Map.delete(journal.entries, {key, :outcome}),
+        else: Map.put(journal.entries, {key, :outcome}, index)
+
+    rebuilt = rebuild!(run, %{journal | entries: entries})
+    sent = Enum.reverse(run.done)
+
+    leaves =
+      rebuilt.steps
+      |> split()
+      |> elem(0)
+      |> prefix_leaves()
+
+    {kept, left} = Enum.split(leaves, length(sent))
+
+    taken = rebuilt.outcomes |> Map.get(key, []) |> Enum.at(index - 1)
+
+    unless Enum.map(kept, fn {leaf, _step} -> {leaf.key, leaf.command} end) == sent and
+             taken != nil and Map.get(rebuilt.predicted, key) == taken.events do
+      raise "the plan rebuilt after leaf #{inspect(key)} took outcome #{index} does not " <>
+              "start with the leaves already sent, or does not predict that outcome"
+    end
+
+    %{
+      run
+      | plan: rebuilt,
+        predicted: rebuilt.predicted,
+        nullable: rebuilt.nullable,
+        rebuilt: left
+    }
+  end
+
+  defp rebuild!(%{rebuild: rebuild}, journal) when is_function(rebuild, 1), do: rebuild.(journal)
+
+  defp rebuild!(_run, _journal) do
+    raise "a leaf took another listed outcome, but the execution was given no :rebuild function"
   end
 
   # Whether a predicted term equals a real one: a struct only a struct of

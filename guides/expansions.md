@@ -27,6 +27,9 @@ each part of the quickstart in more depth.
 - A **leaf** is a command PD sends to your system. A step without
   alternatives is its own one leaf. A step that picks a sequence has one
   leaf per entry, or more when an entry has a sequence of its own.
+- An **outcome** is one list of events a command may lead to. The
+  simulator predicts one outcome per command, or lists several with
+  `outcomes/1` (see "Several correct answers").
 
 ## Quickstart
 
@@ -910,7 +913,8 @@ line:
   wrong; if not, the data belongs in the command." A leaf that was sent
   no assigns prints neither these lines nor the second text.
 
-No other failure prints them.
+No other failure prints them. A leaf whose simulator listed several
+outcomes adds one more line (see "What PD does with listed outcomes").
 
 ### A value the system must mint: `external()`
 
@@ -1105,8 +1109,340 @@ What the comparison does not do:
   timestamp or a counter, so such a field differs on every leaf. Mark
   it `external()`, or `maybe_external()` if the system may answer `nil`:
   the strict rule then stands in for the prediction.
-- A journal records nothing about the comparison, so a replay compares
-  as a run does.
+- A journal records nothing about the comparison, except which listed
+  outcome a leaf took (see the next section), so a replay compares as a
+  run does.
+
+## Several correct answers: `outcomes/1`
+
+An **outcome** is one list of events a command may lead to. Most commands
+have one correct outcome, and the simulator predicts it. Some systems may
+answer one command in more than one correct way: a card service may
+authorize a payment or decline it by a rule the model cannot see. This
+section shows how to predict each case.
+
+### When the test decides, predict exactly
+
+If the test itself decides which answer the system gives, the simulator
+predicts that answer and needs nothing more. The test decides when the
+answer follows from a field of the command, or from a mock the test
+configures. Take the authorization and the gated capture of "Gating an
+entry". Here the payment carries a card that the test marks valid or
+blocked, and the service declines a blocked card:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Card.Authorized do
+  defstruct [:amount]
+end
+
+defmodule Card.Declined do
+  defstruct [:amount]
+end
+
+defmodule Card.Captured do
+  defstruct [:amount]
+end
+
+defmodule Card.Pay do
+  # A payment of an amount, with a card the test marks valid or blocked.
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount, :card]
+
+  def generator(_state, fields),
+    do: Map.merge(%{amount: integer(1..20), card: member_of([:valid, :blocked])}, fields)
+end
+
+defmodule Card.Authorize do
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount, :card]
+end
+
+defmodule Card.Capture do
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount]
+end
+
+defmodule Card.Captures do
+  # The amounts captured so far.
+  use PropertyDamage.Model.Projection
+
+  @impl true
+  def init, do: %{captured: []}
+
+  @impl true
+  def apply(state, %Card.Captured{amount: amount}), do: %{captured: state.captured ++ [amount]}
+  def apply(state, _event), do: state
+end
+
+defmodule Card.Simulator do
+  # Predicts exactly: the card field decides the answer.
+  @behaviour PropertyDamage.Model.Simulator
+
+  @impl true
+  def simulate(%Card.Authorize{amount: amount, card: :blocked}, _state),
+    do: [%Card.Declined{amount: amount}]
+
+  def simulate(%Card.Authorize{amount: amount}, _state), do: [%Card.Authorized{amount: amount}]
+  def simulate(%Card.Capture{amount: amount}, _state), do: [%Card.Captured{amount: amount}]
+end
+
+defmodule Card.Model do
+  # A payment runs as an authorization, then a capture that PD sends only
+  # when the authorization is predicted to succeed.
+  use PropertyDamage.Next.Model
+
+  import PropertyDamage.Next.StepSpec, only: [once: 1]
+  import PropertyDamage.Next.Command, only: [event: 3, event?: 3]
+
+  alias PropertyDamage.Next.StepSpec
+  alias Card.{Authorize, Authorized, Capture, Pay}
+
+  def steps, do: StepSpec.rewrite([Pay], once(&pay_in_two/1))
+
+  defp pay_in_two(%StepSpec{command: Pay}) do
+    [
+      [
+        {Authorize, fields: fn %{parent: pay} -> Map.from_struct(pay) end, as: :auth},
+        {Capture,
+         when: fn scope -> event?(scope, :auth, Authorized) end,
+         fields: fn scope -> %{amount: event(scope, :auth, Authorized).amount} end}
+      ]
+    ]
+  end
+
+  def simulator, do: Card.Simulator
+  def command_sequence_projection, do: Card.Captures
+end
+
+defmodule Card.Adapter do
+  # Declines a blocked card. With `risk_check: true` in the config, it also
+  # declines every amount that is a multiple of 7, by a rule of its own.
+  @behaviour PropertyDamage.Next.Adapter
+
+  @impl true
+  def setup(config, _runtime), do: {:ok, config}
+
+  @impl true
+  def execute(%Card.Authorize{amount: amount, card: card}, _assigns, config) do
+    if card == :blocked or (config[:risk_check] && rem(amount, 7) == 0),
+      do: {:ok, [%Card.Declined{amount: amount}]},
+      else: {:ok, [%Card.Authorized{amount: amount}]}
+  end
+
+  def execute(%Card.Capture{amount: amount}, _assigns, _config),
+    do: {:ok, [%Card.Captured{amount: amount}]}
+end
+
+{:ok, _report} = PropertyDamage.Next.run(model: Card.Model, adapter: Card.Adapter, seed: 1)
+```
+
+Prefer this form whenever the test can decide. Every prediction is
+exact, so a wrong answer fails at once, and the gate on the capture
+reads a prediction that holds.
+
+### When the system decides, list the outcomes
+
+With `risk_check: true`, the service also declines some valid cards by a
+rule the model does not know. The exact simulator predicts `Authorized`
+for those payments, so the run fails at the first one:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+risky = [adapter: Card.Adapter, config: %{risk_check: true}, seed: 1]
+
+{:error, failure} = PropertyDamage.Next.run([model: Card.Model] ++ risky)
+
+IO.puts(PropertyDamage.Next.Failure.format(failure))
+```
+
+```text
+Failed at step {0, 4}: {:events_differ, {{0, 4}, 0}, [%Card.Authorized{amount: 7}], [%Card.Declined{amount: 7}]}
+Either the system under test or the simulator is wrong; PD cannot tell which.
+Steps
+  {0, 4} %Card.Pay{amount: 7, card: :valid}
+    {{0, 4}, 0} %Card.Authorize{amount: 7, card: :valid}
+    {{0, 4}, 1} %Card.Capture{amount: 7}
+Shrink runs: 15
+```
+
+When the system decides, the simulator lists every correct outcome with
+`PropertyDamage.Next.outcomes/1`. Import it with
+`import PropertyDamage.Next, only: [outcomes: 1]`, and return
+`outcomes([[...], [...]])` from `simulate/2`. Each element of the list is
+one outcome, a list of events:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Card.ListingSimulator do
+  # Lists both answers for a valid card: the service may decline it.
+  @behaviour PropertyDamage.Model.Simulator
+
+  import PropertyDamage.Next, only: [outcomes: 1]
+
+  @impl true
+  def simulate(%Card.Authorize{amount: amount, card: :valid}, _state),
+    do: outcomes([[%Card.Authorized{amount: amount}], [%Card.Declined{amount: amount}]])
+
+  def simulate(command, state), do: Card.Simulator.simulate(command, state)
+end
+
+defmodule Card.ListingModel do
+  use PropertyDamage.Next.Model
+
+  def steps, do: Card.Model.steps()
+  def simulator, do: Card.ListingSimulator
+  def command_sequence_projection, do: Card.Captures
+end
+
+{:ok, report} = PropertyDamage.Next.run([model: Card.ListingModel] ++ risky)
+
+IO.puts(PropertyDamage.Next.Report.format(report))
+```
+
+The same service now gives no failure. The rules of the list:
+
+- A plain list of events, as before, stays one outcome.
+- An outcome carries no weight. PD does not pick among the outcomes: the
+  system does, and PD follows it.
+- Two outcomes of one listing must differ. An empty listing, an element
+  that is not a list, and `outcomes/1` inside a list instead of as the
+  whole result of `simulate/2` each raise `ArgumentError`, naming the
+  command.
+- Gates and later entries read the assumed outcome (see the next
+  section) through `Command.event?/3` and `Command.event/3`, as they read
+  any prediction. In `Card.Model`, the capture's gate reads the assumed
+  `Authorized`.
+
+### What PD does with listed outcomes
+
+PD builds the plan before it runs anything, so it must assume one
+outcome per leaf. It assumes the outcome the journal records for the
+leaf, or the first listed outcome when the journal records none. The
+predicted state, the gates and the later draws all follow the assumed
+outcome.
+
+When the leaf runs, PD compares its real events with the assumed
+outcome, as for any leaf:
+
+1. If they match, the run goes on.
+2. If they differ, PD compares them with each other listed outcome, in
+   the listed order. On the first match, PD records that outcome in the
+   journal, under the key `{leaf_key, :outcome}` with its index counted
+   from 1. PD then rebuilds the rest of the plan from that journal and
+   goes on with the next leaf. The leaves already sent stay as they ran,
+   and PD never sends a leaf twice.
+3. If they match no listed outcome, the leaf fails with
+   `{:events_differ, leaf_key, predicted, real}`, where `predicted` is the
+   assumed outcome. `Failure.format/1` adds the line "The simulator
+   listed N outcomes for this leaf and the real events match none of
+   them; the predicted events above are the outcome PD assumed."
+
+The rebuilt plan follows the outcome the system took. In the card model,
+a declined authorization rebuilds the plan with the capture's gate
+reading `Declined`, so PD sends no capture. A later step whose stored
+pick the new state no longer offers is withdrawn: PD skips that step in
+this plan, and its slot shows in the report's `Withdrawn` list. The
+rebuilt plan is the same plan as run: it counts once against
+`:max_plans`.
+
+List the most common outcome first. Each time the system takes another
+outcome, PD rebuilds the rest of the plan once, and the first outcome
+needs no rebuild.
+
+### The journal as run
+
+A journal saved from a run records the outcomes the leaves took, so it
+rebuilds the plan as it ran:
+
+- `failure.journal` and `failure.plan` are the journal and plan as run,
+  with or without a shrink.
+- Replay and the shrink start from the journal as run. Each leaf assumes
+  the outcome its journal records, and may take another one as in a run.
+- A `replay/2` that ends without a failure returns the journal as run
+  under `:journal`.
+
+The next example replays the plan of seed 3 against the risky service,
+and lists the outcomes its leaves took:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+plan = PropertyDamage.Next.plan(Card.ListingModel, 3)
+
+{:ok, %{journal: as_run}} =
+  PropertyDamage.Next.replay(plan.journal,
+    model: Card.ListingModel,
+    adapter: Card.Adapter,
+    config: %{risk_check: true}
+  )
+
+for {{leaf, :outcome}, index} <- as_run.entries do
+  IO.puts("#{inspect(leaf)} took outcome #{index}")
+end
+```
+
+```text
+{{0, 1}, 0} took outcome 2
+```
+
+The journal of seed 3 records no outcome: every leaf assumes outcome 1.
+The service declined the authorization `{{0, 1}, 0}`, so the journal as
+run records outcome 2 for it.
+
+### The report's `Outcomes` section
+
+The run report counts, for each listed outcome of each command, how many
+compared leaves of the search plans matched it. The shrink's runs are
+not counted. The report of the risky run above ends with:
+
+```text
+Outcomes
+  Card.Authorize
+    outcome 1 [Card.Authorized]: matched 914
+    outcome 2 [Card.Declined]: matched 103
+```
+
+Each outcome line gives its index, the modules of its events and its
+count. A count of 0 means that no leaf of the search plans took that
+outcome.
+
+### Limits of listed outcomes
+
+- **Generation runs during a run.** A rebuild calls your generators,
+  gates and simulator again while the system waits, so keep them free of
+  side effects.
+- **A system that answers at random makes shrinking flaky.** The shrink
+  runs each candidate plan again, and a candidate fails the same way only
+  if the system takes the same outcomes. A system that picks its answer
+  at random may answer a candidate differently, so the shrink may end on
+  a larger plan, and two runs of one seed may shrink differently.
+- **The shrink does not reach a value that leads to another outcome when
+  that rule is not monotone.** The shrink lowers a value toward its lower
+  bound, then by bisection, and keeps a lower value only if the failure
+  stays. Take a service that declines multiples of 7 and a failure that
+  needs a decline at 21. Most values the shrink tries below 21 are not
+  multiples of 7, so the service authorizes them and the failure goes
+  away. The shrunk plan may keep 21.
+- **No outcomes inside lanes.** A plan with two lanes of a model whose
+  simulator returns `outcomes/1` raises `ArgumentError` when generation
+  meets that return. The plans of the run built before that point have
+  already run. The message reads:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+try do
+  PropertyDamage.Next.plan(Card.ListingModel, 1, lanes: 2)
+rescue
+  error in ArgumentError -> IO.puts(Exception.message(error))
+end
+```
+
+```text
+Card.ListingModel lists outcomes (the simulator returned outcomes/1 for Card.Authorize), and outcomes inside lanes are not supported yet; run it with one lane.
+```
 
 ## How the shrink reduces an expanded failure
 
@@ -1231,8 +1567,9 @@ These are the limits of steps with alternatives as built:
   it.
 - **The comparison is per leaf and exact.** It has one form: count,
   module, then every field with `==`. It accepts no second answer of your
-  system, except `nil` for a field marked `maybe_external()`, and it
-  compares nothing inside lanes.
+  system, except an outcome the simulator listed with `outcomes/1` and
+  `nil` for a field marked `maybe_external()`, and it compares nothing
+  inside lanes.
 - **Lanes predict alone.** A model whose prediction for one lane depends
   on what the other lane did is not supported.
 - **The failure names the step.** A failure other than `:events_differ`

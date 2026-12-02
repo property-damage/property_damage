@@ -13,10 +13,10 @@ defmodule PropertyDamage.Next.LanesPlainScheduleTest do
   @lanes [lanes: 2, lane_steps: 3, yields: 1, max_steps: 4]
 
   @digests [
-    {PlainModel, 1, "df2440d80939c007e464a45d978ec4c223802f5d3668b5a15c0a3dbddb718fdd"},
-    {PlainModel, 2, "6a9641c66af37e46056e21a1ad44a8039fa549a8acb8eda9a12956ab02f33bc0"},
-    {Lanes.Model, 1, "efa5d286282f74c2f554a13386ddecb561481576bfce2d871b1a65fc7b0e6e8f"},
-    {Lanes.Model, 2, "ec632af0635155f34421208408778bd10fa7eb55f3c5f5835336966b3e558a38"}
+    {PlainModel, 1, "c688999bc1af864331130e9181ad754de4de373f7865b442a09b45c7321fc05b"},
+    {PlainModel, 2, "60ff9e216f604988df08911867d9ca7be282e3c5921164b0cbba1949b34650e0"},
+    {Lanes.Model, 1, "de138c4057ac1bd85db94aa55a1406d033ec797292f0f21e3973cbcdc8de82ba"},
+    {Lanes.Model, 2, "5074b89aceddd396155485a20ffb14d63d27f7c548d0ba71010ed6a2ef9f4663"}
   ]
 
   defp digest(journal) do

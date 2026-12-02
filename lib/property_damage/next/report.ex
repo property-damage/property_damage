@@ -31,6 +31,15 @@ defmodule PropertyDamage.Next.Report do
       counts as one leaf. Only keys some leaf set have a row. The plans the
       shrink executes are not counted. The map is keyed by target, and a
       run has one target
+    * `outcomes` - one `%{command: module, outcome: index, events: [module],
+      count: n}` for each outcome listed with `PropertyDamage.Next.outcomes/1`
+      at some compared leaf of the search plans, sorted by command, then by
+      index. `outcome` counts from 1 in the listed order, `events` are the
+      modules of that outcome's events as listed, and `count` is how many
+      compared leaves of the search plans answered real events that matched
+      it; it may be 0. A leaf whose real events matched no listed outcome
+      counts nowhere. The plans the shrink executes are not counted. A model
+      whose simulator lists no outcomes has `[]`
 
   The counts exist to catch an assign that no port acts on: a fault the model
   draws and the adapter silently ignores, such as a misspelled clause. See
@@ -41,7 +50,13 @@ defmodule PropertyDamage.Next.Report do
 
   alias PropertyDamage.Next.StepSpec
 
-  defstruct plans: 0, withdrawn: [], kept: [], layers: [], never_drawn: [], assigns: %{}
+  defstruct plans: 0,
+            withdrawn: [],
+            kept: [],
+            layers: [],
+            never_drawn: [],
+            assigns: %{},
+            outcomes: []
 
   @type layer :: %{layer: String.t(), specs_changed: non_neg_integer()}
   @type never_drawn :: %{
@@ -56,13 +71,21 @@ defmodule PropertyDamage.Next.Report do
           acknowledged: non_neg_integer()
         }
 
+  @type outcome_row :: %{
+          command: module(),
+          outcome: pos_integer(),
+          events: [module()],
+          count: non_neg_integer()
+        }
+
   @type t :: %__MODULE__{
           plans: non_neg_integer(),
           withdrawn: [%{key: term(), command: module()}],
           kept: [map()],
           layers: [layer()],
           never_drawn: [never_drawn()],
-          assigns: %{module() => [assign_row()]}
+          assigns: %{module() => [assign_row()]},
+          outcomes: [outcome_row()]
         }
 
   @doc false
@@ -76,7 +99,7 @@ defmodule PropertyDamage.Next.Report do
 
     longest
     |> Enum.with_index()
-    |> Enum.map(fn {{fun, _outcome}, index} ->
+    |> Enum.map(fn {{fun, _mark}, index} ->
       changed =
         Enum.count(histories, fn history ->
           match?({_fun, :changed}, Enum.at(history, index))
@@ -101,10 +124,12 @@ defmodule PropertyDamage.Next.Report do
   Renders `report` as text: the same lines for the same report.
 
   The text has one section per field, each with its header on a line of its
-  own: `Layers`, `Withdrawn`, `Kept`, `Never drawn` and `Assigns`. A layer
-  line reads `<layer>: specs changed: <n>`, an assign line
-  `<command> <key>: set <n>, acknowledged <n>`, and a never-drawn line
-  `<command> (spec <id>): never eligible` or `never chosen`. An empty
+  own: `Layers`, `Withdrawn`, `Kept`, `Never drawn`, `Assigns` and
+  `Outcomes`. A layer line reads `<layer>: specs changed: <n>`, an assign
+  line `<command> <key>: set <n>, acknowledged <n>`, and a never-drawn line
+  `<command> (spec <id>): never eligible` or `never chosen`. The outcomes
+  section has a line `<command>` per command, then one indented line per
+  listed outcome, `outcome <index> [<event>, ...]: matched <n>`. An empty
   section reads `none`.
   """
   @spec format(t()) :: String.t()
@@ -115,7 +140,8 @@ defmodule PropertyDamage.Next.Report do
       section("Withdrawn", Enum.map(report.withdrawn, &withdrawn_line/1)),
       section("Kept", Enum.map(report.kept, &kept_line/1)),
       section("Never drawn", Enum.map(report.never_drawn, &never_drawn_line/1)),
-      assigns_section(report.assigns)
+      assigns_section(report.assigns),
+      section("Outcomes", outcome_lines(report.outcomes))
     ]
     |> Enum.map_join("\n\n", &Enum.join(&1, "\n"))
     |> Kernel.<>("\n")
@@ -159,4 +185,15 @@ defmodule PropertyDamage.Next.Report do
 
   defp assign_line(%{command: command, key: key, set: set, acknowledged: acknowledged}),
     do: "#{inspect(command)} #{key}: set #{set}, acknowledged #{acknowledged}"
+
+  defp outcome_lines(rows) do
+    rows
+    |> Enum.chunk_by(& &1.command)
+    |> Enum.flat_map(fn [%{command: command} | _] = command_rows ->
+      [inspect(command) | Enum.map(command_rows, &("  " <> outcome_line(&1)))]
+    end)
+  end
+
+  defp outcome_line(%{outcome: outcome, events: events, count: count}),
+    do: "outcome #{outcome} [#{Enum.map_join(events, ", ", &inspect/1)}]: matched #{count}"
 end
