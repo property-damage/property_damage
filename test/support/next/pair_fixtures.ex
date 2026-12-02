@@ -52,7 +52,7 @@ defmodule PropertyDamage.Next.Test.Pair.Two do
 
   defstruct [:a, :b]
 
-  def generator(_state, _opts), do: %{a: integer(1..100), b: integer(1..100)}
+  def generator(_state, _fields), do: %{a: integer(1..100), b: integer(1..100)}
 end
 
 defmodule PropertyDamage.Next.Test.Pair.Three do
@@ -63,7 +63,7 @@ defmodule PropertyDamage.Next.Test.Pair.Three do
 
   defstruct [:a, :b, :c]
 
-  def generator(_state, _opts),
+  def generator(_state, _fields),
     do: %{a: integer(1..100), b: integer(1..100), c: integer(1..100)}
 end
 
@@ -75,7 +75,7 @@ defmodule PropertyDamage.Next.Test.Pair.Pinned do
 
   defstruct [:a, :b]
 
-  def generator(_state, _opts), do: %{a: integer(1..100), b: integer(5..5)}
+  def generator(_state, _fields), do: %{a: integer(1..100), b: integer(5..5)}
 end
 
 require PropertyDamage.Next.Test.Fixtures.Models

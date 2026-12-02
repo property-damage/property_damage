@@ -22,7 +22,7 @@ defmodule PropertyDamage.Next.ShrinkDroppedTest do
 
     defstruct [:amount, :guard]
 
-    def generator(_state, _opts) do
+    def generator(_state, _fields) do
       %{
         amount: integer(1..1_000),
         guard:

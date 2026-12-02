@@ -21,7 +21,7 @@ defmodule PropertyDamage.Next.DependentStreamDataTest do
 
     defstruct [:base]
 
-    def generator(_state, _opts), do: %{base: integer(1..5)}
+    def generator(_state, _fields), do: %{base: integer(1..5)}
 
     def stream_echo(%__MODULE__{base: base}), do: StreamData.integer(1..base)
     def description_echo(%__MODULE__{base: base}), do: integer(base..base)

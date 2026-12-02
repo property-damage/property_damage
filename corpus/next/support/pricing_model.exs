@@ -29,7 +29,7 @@ defmodule Corpus.Next.Pricing.Pay do
 
   defstruct [:amount]
 
-  def generator(_state, _opts), do: %{amount: integer(1..60)}
+  def generator(_state, _fields), do: %{amount: integer(1..60)}
 end
 
 defmodule Corpus.Next.Pricing.Refund do
@@ -49,7 +49,7 @@ defmodule Corpus.Next.Pricing.Refund do
   # of two fields chosen between two shapes, which no PD description can
   # say, so it is a StreamData generator returned by a from/2 function. The
   # keyword form of fixed_map draws the amount before the currency.
-  def generator(state, _opts) do
+  def generator(state, _fields) do
     %{
       payment_id: member_of([Projection.first_refundable(state)]),
       price: from(:payment_id, fn id -> price_within(state.payments[id].expected) end)

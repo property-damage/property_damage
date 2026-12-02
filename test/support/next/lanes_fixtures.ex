@@ -168,7 +168,7 @@ defmodule PropertyDamage.Next.Test.Lanes.Deposit do
 
   defstruct [:id, :amount]
 
-  def generator(_state, _opts), do: %{id: integer(1..1_000_000_000), amount: integer(1..100)}
+  def generator(_state, _fields), do: %{id: integer(1..1_000_000_000), amount: integer(1..100)}
 end
 
 defmodule PropertyDamage.Next.Test.Lanes.Withdraw do
@@ -178,7 +178,7 @@ defmodule PropertyDamage.Next.Test.Lanes.Withdraw do
 
   defstruct [:id, :amount]
 
-  def generator(state, _opts),
+  def generator(state, _fields),
     do: %{id: integer(1..1_000_000_000), amount: integer(1..state.balance)}
 end
 
@@ -362,7 +362,7 @@ defmodule PropertyDamage.Next.Test.Lanes.Ack.Alpha do
 
   defstruct [:n]
 
-  def generator(_state, _opts), do: %{n: integer(1..3)}
+  def generator(_state, _fields), do: %{n: integer(1..3)}
 end
 
 defmodule PropertyDamage.Next.Test.Lanes.Ack.Beta do
@@ -371,7 +371,7 @@ defmodule PropertyDamage.Next.Test.Lanes.Ack.Beta do
 
   defstruct [:n]
 
-  def generator(_state, _opts), do: %{n: integer(1..3)}
+  def generator(_state, _fields), do: %{n: integer(1..3)}
 end
 
 defmodule PropertyDamage.Next.Test.Lanes.Ack.Model do

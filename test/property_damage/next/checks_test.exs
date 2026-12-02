@@ -18,7 +18,7 @@ defmodule PropertyDamage.Next.ChecksTest do
 
     defstruct [:n]
 
-    def generator(_state, _opts), do: %{n: integer(1..3)}
+    def generator(_state, _fields), do: %{n: integer(1..3)}
   end
 
   defmodule Counted do

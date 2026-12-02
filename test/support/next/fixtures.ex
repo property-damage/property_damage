@@ -30,7 +30,7 @@ defmodule PropertyDamage.Next.Test.Fixtures.Probe do
 
   def colors, do: [:red, :green, :blue]
 
-  def generator(_state, _opts) do
+  def generator(_state, _fields) do
     %{
       count: integer(1..9),
       color: member_of(colors()),
@@ -50,7 +50,7 @@ defmodule PropertyDamage.Next.Test.Fixtures.Chain do
 
   defstruct [:base, :other, :echo, :sum, :next]
 
-  def generator(_state, _opts) do
+  def generator(_state, _fields) do
     %{
       base: integer(1..5),
       other: integer(1..5),
@@ -94,7 +94,7 @@ defmodule PropertyDamage.Next.Test.Fixtures.NumberField do
 
   defstruct [:amount]
 
-  def generator(_state, _opts), do: %{amount: 5}
+  def generator(_state, _fields), do: %{amount: 5}
 end
 
 defmodule PropertyDamage.Next.Test.Fixtures.RangeField do
@@ -103,7 +103,7 @@ defmodule PropertyDamage.Next.Test.Fixtures.RangeField do
 
   defstruct [:amount]
 
-  def generator(_state, _opts), do: %{amount: 1..5}
+  def generator(_state, _fields), do: %{amount: 1..5}
 end
 
 defmodule PropertyDamage.Next.Test.Fixtures.StructGenerator do
@@ -112,7 +112,7 @@ defmodule PropertyDamage.Next.Test.Fixtures.StructGenerator do
 
   defstruct [:amount]
 
-  def generator(_state, _opts), do: %__MODULE__{amount: integer(1..5)}
+  def generator(_state, _fields), do: %__MODULE__{amount: integer(1..5)}
 end
 
 defmodule PropertyDamage.Next.Test.Fixtures.SingleGenerator do
@@ -121,7 +121,7 @@ defmodule PropertyDamage.Next.Test.Fixtures.SingleGenerator do
 
   defstruct [:amount]
 
-  def generator(_state, _opts), do: StreamData.fixed_map(%{amount: StreamData.integer(1..5)})
+  def generator(_state, _fields), do: StreamData.fixed_map(%{amount: StreamData.integer(1..5)})
 end
 
 defmodule PropertyDamage.Next.Test.Fixtures.FromReturnsFrom do
@@ -130,7 +130,7 @@ defmodule PropertyDamage.Next.Test.Fixtures.FromReturnsFrom do
 
   defstruct [:base, :derived]
 
-  def generator(_state, _opts) do
+  def generator(_state, _fields) do
     %{
       base: integer(1..5),
       derived: from(:base, fn _b -> from(:base, fn b -> integer(b..b) end) end)
@@ -144,7 +144,7 @@ defmodule PropertyDamage.Next.Test.Fixtures.UnknownFrom do
 
   defstruct [:base, :derived]
 
-  def generator(_state, _opts) do
+  def generator(_state, _fields) do
     %{base: integer(1..5), derived: from(:missing_source, fn m -> integer(m..m) end)}
   end
 end
@@ -155,7 +155,7 @@ defmodule PropertyDamage.Next.Test.Fixtures.CycleFrom do
 
   defstruct [:left_side, :right_side]
 
-  def generator(_state, _opts) do
+  def generator(_state, _fields) do
     %{
       left_side: from(:right_side, fn r -> integer(r..r) end),
       right_side: from(:left_side, fn l -> integer(l..l) end)
@@ -171,7 +171,7 @@ defmodule PropertyDamage.Next.Test.Fixtures.PlainFrom do
 
   defstruct [:base, :derived]
 
-  def generator(_state, _opts) do
+  def generator(_state, _fields) do
     %{base: integer(1..5), derived: from(:base, fn b -> StreamData.integer(1..b) end)}
   end
 end
@@ -183,7 +183,7 @@ defmodule PropertyDamage.Next.Test.Fixtures.DelegatedFrom do
 
   defstruct [:base, :derived]
 
-  def generator(_state, _opts) do
+  def generator(_state, _fields) do
     %{base: integer(1..5), derived: from(:base, fn b -> list_of(integer(1..b)) end)}
   end
 end

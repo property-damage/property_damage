@@ -30,7 +30,7 @@ defmodule Corpus.Next.Scheme.Noted.Refund do
 
   defstruct [:payment_id, :amount, :note]
 
-  def generator(state, _opts) do
+  def generator(state, _fields) do
     %{
       payment_id: member_of([Projection.first_refundable(state)]),
       amount: from(:payment_id, fn id -> integer(1..state.payments[id].expected) end),

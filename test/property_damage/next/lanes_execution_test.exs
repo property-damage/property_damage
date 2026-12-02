@@ -23,7 +23,7 @@ defmodule PropertyDamage.Next.LanesExecutionTest do
 
     defstruct [:id]
 
-    def generator(_state, _opts), do: %{id: integer(1..1_000_000_000)}
+    def generator(_state, _fields), do: %{id: integer(1..1_000_000_000)}
   end
 
   defmodule Rare do
@@ -32,7 +32,7 @@ defmodule PropertyDamage.Next.LanesExecutionTest do
 
     defstruct [:n]
 
-    def generator(_state, _opts), do: %{n: integer(1..3)}
+    def generator(_state, _fields), do: %{n: integer(1..3)}
   end
 
   defmodule Done do

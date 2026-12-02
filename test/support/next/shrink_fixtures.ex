@@ -49,7 +49,7 @@ defmodule PropertyDamage.Next.Test.Shrink.Amount do
 
   defstruct [:amount]
 
-  def generator(_state, _opts), do: %{amount: integer(1..1_000)}
+  def generator(_state, _fields), do: %{amount: integer(1..1_000)}
 end
 
 defmodule PropertyDamage.Next.Test.Shrink.Split do
@@ -60,7 +60,7 @@ defmodule PropertyDamage.Next.Test.Shrink.Split do
 
   defstruct [:cut, :rest]
 
-  def generator(_state, _opts),
+  def generator(_state, _fields),
     do: %{cut: integer(1..100), rest: from(:cut, fn cut -> integer(1..(101 - cut)) end)}
 end
 
@@ -71,7 +71,7 @@ defmodule PropertyDamage.Next.Test.Shrink.Five do
 
   defstruct [:a, :b, :c, :d, :e]
 
-  def generator(_state, _opts) do
+  def generator(_state, _fields) do
     %{
       a: integer(1..100),
       b: integer(1..100),
@@ -89,7 +89,7 @@ defmodule PropertyDamage.Next.Test.Shrink.Note do
 
   defstruct [:text]
 
-  def generator(_state, _opts), do: %{text: string(:alphanumeric, max_length: 12)}
+  def generator(_state, _fields), do: %{text: string(:alphanumeric, max_length: 12)}
 end
 
 # --- A store: integer, member and StreamData fields, and a dependent field
@@ -108,7 +108,7 @@ defmodule PropertyDamage.Next.Test.Shrink.Stock.Put do
 
   def keys, do: [:a, :b, :c]
 
-  def generator(_state, _opts) do
+  def generator(_state, _fields) do
     %{
       key: member_of(keys()),
       size: integer(1..50),
@@ -129,7 +129,7 @@ defmodule PropertyDamage.Next.Test.Shrink.Stock.Take do
   @doc "The keys a take may name, in a fixed order."
   def stocked(state), do: state |> Map.keys() |> Enum.sort()
 
-  def generator(state, _opts) do
+  def generator(state, _fields) do
     %{
       key: member_of(stocked(state)),
       count: from(:key, fn key -> integer(1..Map.fetch!(state, key)) end)
@@ -201,7 +201,7 @@ defmodule PropertyDamage.Next.Test.Shrink.Till.Pay do
 
   defstruct [:amount]
 
-  def generator(_state, _opts), do: %{amount: integer(1..100)}
+  def generator(_state, _fields), do: %{amount: integer(1..100)}
 end
 
 defmodule PropertyDamage.Next.Test.Shrink.Till.Refund do
@@ -212,7 +212,7 @@ defmodule PropertyDamage.Next.Test.Shrink.Till.Refund do
 
   def possible?(state), do: state.payments != []
 
-  def generator(state, _opts), do: %{payment: member_of(state.payments)}
+  def generator(state, _fields), do: %{payment: member_of(state.payments)}
 end
 
 defmodule PropertyDamage.Next.Test.Shrink.Till.Ping do
@@ -221,7 +221,7 @@ defmodule PropertyDamage.Next.Test.Shrink.Till.Ping do
 
   defstruct [:n]
 
-  def generator(_state, _opts), do: %{n: integer(1..100)}
+  def generator(_state, _fields), do: %{n: integer(1..100)}
 end
 
 defmodule PropertyDamage.Next.Test.Shrink.Till.Projection do

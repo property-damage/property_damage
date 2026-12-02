@@ -21,7 +21,7 @@ defmodule PropertyDamage.Next.StreamDataSourceRunTest do
 
     defstruct [:amount, :fee]
 
-    def generator(_state, _opts) do
+    def generator(_state, _fields) do
       %{
         amount: integer(1..10),
         fee:

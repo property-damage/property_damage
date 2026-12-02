@@ -11,7 +11,7 @@ defmodule PropertyDamage.Next.Test.Tree.Forest do
 
   defstruct [:trees]
 
-  def generator(_state, _opts),
+  def generator(_state, _fields),
     do: %{trees: list_of(tree(integer(0..9), &list_of/1), length: 2)}
 end
 
@@ -21,7 +21,7 @@ defmodule PropertyDamage.Next.Test.Tree.Term do
 
   defstruct [:value]
 
-  def generator(_state, _opts), do: %{value: term()}
+  def generator(_state, _fields), do: %{value: term()}
 end
 
 defmodule PropertyDamage.Next.Test.Tree.Iodata do
@@ -30,7 +30,7 @@ defmodule PropertyDamage.Next.Test.Tree.Iodata do
 
   defstruct [:value]
 
-  def generator(_state, _opts), do: %{value: iodata()}
+  def generator(_state, _fields), do: %{value: iodata()}
 end
 
 defmodule PropertyDamage.Next.Test.Tree.Chardata do
@@ -39,7 +39,7 @@ defmodule PropertyDamage.Next.Test.Tree.Chardata do
 
   defstruct [:value]
 
-  def generator(_state, _opts), do: %{value: chardata()}
+  def generator(_state, _fields), do: %{value: chardata()}
 end
 
 defmodule PropertyDamage.Next.Test.Tree.Single do
@@ -50,7 +50,7 @@ defmodule PropertyDamage.Next.Test.Tree.Single do
 
   defstruct [:tree]
 
-  def generator(_state, _opts), do: %{tree: tree(integer(0..9), &list_of/1)}
+  def generator(_state, _fields), do: %{tree: tree(integer(0..9), &list_of/1)}
 end
 
 # One model per command above, named after it: Tree.ForestModel and so on.
