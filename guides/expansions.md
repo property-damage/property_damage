@@ -821,8 +821,9 @@ With a budget of 1,000, the shrink ends on its own, and `shrink_ended` is
 
 ## Two lanes
 
-With `lanes: 2`, a plan has a prefix of `:max_steps` steps, then two lanes
-of `:lane_steps` steps each (default 3). The prefix runs first. Then the
+`lanes:` is 1 (the default) or 2. With `lanes: 2`, a plan has a prefix
+of `:max_steps` steps, then two lanes of `:lane_steps` steps each
+(default 3). The prefix runs first. Then the
 two lanes run interleaved on a schedule that PD draws into the plan.
 
 Every leaf of a lane step is a point of that schedule. The other lane may
@@ -831,6 +832,13 @@ also return `{:yield, continuation}` to mark a place where the other lane
 may run; PD calls `continuation` later to finish the leaf. Each leaf may
 yield at most `:yields` times (default 1). See
 `PropertyDamage.Next.Adapter` for the rules of a yield.
+
+Both lanes run against the one context that the adapter's `setup/2`
+returned for the plan.
+
+A prefix step keeps the key `{0, slot}`. A lane step has the key
+`{1, slot}` or `{2, slot}`. A printed failure lists the prefix steps,
+then lane 1's, then lane 2's.
 
 <!-- pd-doc-verify: runnable -->
 ```elixir
@@ -844,6 +852,9 @@ yield at most `:yields` times (default 1). See
   )
 
 IO.puts("#{report.plans} plans passed in two lanes")
+
+plan = PropertyDamage.Next.plan(Wallet.Model, 1, max_steps: 2, lanes: 2)
+[{0, _}, {0, _}, {1, _}, {1, _}, {1, _}, {2, _}, {2, _}, {2, _}] = Enum.map(plan.steps, & &1.key)
 ```
 
 PD predicts each lane as if the other lane did not run, from the state
