@@ -454,6 +454,15 @@ assign that no call acknowledged fails with
 `{:unacknowledged_assigns, rows}`, so an adapter cannot silently ignore
 an assign the model draws.
 
+The call is `Runtime.ack(runtime, key)`. `runtime` is the handle the
+adapter's `setup/2` receives as its second argument, so the adapter keeps
+it in the context `setup/2` returns, where `execute/3` can reach it.
+
+An assign whose value is `nil` or `false` counts as not set. The adapter
+must not acknowledge it: `ack/2` raises
+`PropertyDamage.Next.AcknowledgedUnsetAssignError` for a key that is
+absent, `nil` or `false`.
+
 An adapter that never acts on an assign lists its key in the
 `:ignored_assigns` option of `PropertyDamage.Next.run/1`. PD refuses a
 listed key that no spec sets, which catches a typo, but it reads only the
@@ -558,8 +567,36 @@ for step <- plan.steps, leaf <- step.leaves do
 end
 ```
 
-The adapter must then acknowledge `:retry` whenever a leaf carries it
-(see "Assigns").
+The adapter must then acknowledge `:retry` when a leaf's `:retry` is
+true (see "Assigns"). The next adapter keeps the runtime in its context
+and acknowledges `:retry` only then:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.RetryAdapter do
+  # Acknowledges `:retry` on a leaf that sets it to true.
+  @behaviour PropertyDamage.Next.Adapter
+
+  alias PropertyDamage.Next.Runtime
+
+  @impl true
+  def setup(config, runtime) do
+    with {:ok, wallet} <- Wallet.Adapter.setup(config, runtime), do: {:ok, {runtime, wallet}}
+  end
+
+  @impl true
+  def execute(command, assigns, {runtime, wallet}) do
+    if assigns[:retry], do: Runtime.ack(runtime, :retry)
+    Wallet.Adapter.execute(command, assigns, wallet)
+  end
+
+  @impl true
+  def teardown({_runtime, wallet}), do: Wallet.Adapter.teardown(wallet)
+end
+
+{:ok, _report} =
+  PropertyDamage.Next.run(model: Wallet.RetryModel, adapter: Wallet.RetryAdapter, seed: 1)
+```
 
 ## What generation does with alternatives
 
