@@ -202,7 +202,6 @@ defmodule PropertyDamage.Next.EntryGateAcceptanceTest do
           seed: seed,
           max_steps: 12,
           max_plans: 1,
-          compare_events: true,
           shrink: false
         )
 

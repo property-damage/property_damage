@@ -21,11 +21,10 @@ defmodule PropertyDamage.Next.EventsComparisonAcceptanceTest do
 
   @moduletag timeout: 600_000
 
-  # The option and the failure reason, as this file names them.
-  @option :compare_events
+  # The failure reason, as this file names it.
   @differ :events_differ
 
-  defp run(seed, fault, compare, opts \\ []) do
+  defp run(seed, fault, opts \\ []) do
     [
       model: Model,
       adapter: Adapter,
@@ -35,7 +34,7 @@ defmodule PropertyDamage.Next.EventsComparisonAcceptanceTest do
       max_plans: 200,
       shrink: false
     ]
-    |> Keyword.merge([{@option, compare} | opts])
+    |> Keyword.merge(opts)
     |> Next.run()
   end
 
@@ -63,12 +62,12 @@ defmodule PropertyDamage.Next.EventsComparisonAcceptanceTest do
   defp capture_difference(_result), do: nil
 
   describe "a service that captures a repeated capture again, with no check in the model" do
-    test "the comparison finds it on every seed, and finds nothing with the option off" do
+    test "the comparison finds it on every seed, and finds nothing on the correct service" do
       seeds = Enum.to_list(1..20)
 
       found =
         for seed <- seeds,
-            {failure, predicted, real} <- [capture_difference(run(seed, :repeated_capture, true))] do
+            {failure, predicted, real} <- [capture_difference(run(seed, :repeated_capture))] do
           assert predicted == []
           assert [%Captured{}, %Paid{}] = real
           IO.puts("repeated capture, seed #{seed}: found at plan #{failure.plan_number}")
@@ -81,21 +80,19 @@ defmodule PropertyDamage.Next.EventsComparisonAcceptanceTest do
         end)
 
       IO.puts(
-        "repeated capture, option on: found #{length(found)} of #{length(seeds)}; " <>
+        "repeated capture: found #{length(found)} of #{length(seeds)}; " <>
           "failing steps that sent a capture twice: #{twice}"
       )
 
       assert length(found) == 20
 
       control = Enum.to_list(1..3)
-      off = for seed <- control, do: run(seed, :repeated_capture, false)
-      missed = Enum.count(off, &match?({:ok, _report}, &1))
+      correct = for seed <- control, do: run(seed, nil)
+      failed = Enum.count(correct, &match?({:error, _failure}, &1))
 
-      IO.puts(
-        "repeated capture, option off: found #{length(control) - missed} of #{length(control)}"
-      )
+      IO.puts("repeated capture, correct service: failed #{failed} of #{length(control)}")
 
-      assert missed == 3
+      assert failed == 0
     end
   end
 
@@ -106,7 +103,7 @@ defmodule PropertyDamage.Next.EventsComparisonAcceptanceTest do
       found =
         for seed <- seeds,
             {failure, predicted, real} <- [
-              capture_difference(run(seed, :previous_authorization, true))
+              capture_difference(run(seed, :previous_authorization))
             ] do
           assert [%Captured{authorization: %Placeholder{}} = expected, %Paid{amount: amount}] =
                    predicted
@@ -121,27 +118,25 @@ defmodule PropertyDamage.Next.EventsComparisonAcceptanceTest do
       authorized_twice = Enum.count(found, &(&1.plan |> plan_leaves() |> count(Authorize) >= 2))
 
       IO.puts(
-        "previous authorization, option on: found #{length(found)} of #{length(seeds)}; " <>
+        "previous authorization: found #{length(found)} of #{length(seeds)}; " <>
           "failing plans with two authorizations or more: #{authorized_twice}"
       )
 
       assert length(found) == 20
 
-      off = for seed <- seeds, do: run(seed, :previous_authorization, false)
-      missed = Enum.count(off, &match?({:ok, _report}, &1))
+      correct = for seed <- seeds, do: run(seed, nil)
+      failed = Enum.count(correct, &match?({:error, _failure}, &1))
 
-      IO.puts(
-        "previous authorization, option off: found #{length(seeds) - missed} of #{length(seeds)}"
-      )
+      IO.puts("previous authorization, correct service: failed #{failed} of #{length(seeds)}")
 
-      assert missed == 20
+      assert failed == 0
     end
   end
 
   describe "the correct service" do
-    test "no plan of seeds 1..60 fails with the option on" do
+    test "no plan of seeds 1..60 fails" do
       seeds = Enum.to_list(1..60)
-      results = for seed <- seeds, do: {seed, run(seed, nil, true, max_plans: 1)}
+      results = for seed <- seeds, do: {seed, run(seed, nil, max_plans: 1)}
       failed = for {seed, {:error, failure}} <- results, do: {seed, failure.step, failure.reason}
       plans = for seed <- seeds, do: Next.plan(Model, seed, max_steps: 12)
 
@@ -151,7 +146,7 @@ defmodule PropertyDamage.Next.EventsComparisonAcceptanceTest do
       strict = Enum.count(plans, &names_another_leaf?/1)
 
       IO.puts(
-        "correct service, option on: failed #{length(failed)} of #{length(seeds)}; " <>
+        "correct service: failed #{length(failed)} of #{length(seeds)}; " <>
           "plans with a step of more than one leaf: #{expanded}; " <>
           "plans whose predictions hold a placeholder of another leaf: #{strict}"
       )
@@ -161,7 +156,7 @@ defmodule PropertyDamage.Next.EventsComparisonAcceptanceTest do
       assert strict > 0
 
       flagged =
-        Enum.count(seeds, &match?({:error, _}, run(&1, :repeated_capture, true, max_plans: 1)))
+        Enum.count(seeds, &match?({:error, _}, run(&1, :repeated_capture, max_plans: 1)))
 
       IO.puts("the same plans against a service that captures twice: flagged #{flagged} of 60")
       assert flagged >= 1

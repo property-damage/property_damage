@@ -305,6 +305,30 @@ defmodule PropertyDamage.Next.Test.Scheme.Simulator do
   def simulate(_command, _state), do: []
 end
 
+defmodule PropertyDamage.Next.Test.Scheme.SkipCreditSimulator do
+  @moduledoc false
+  # Predicts what the system with the `:skip_credit` fault answers: a refund
+  # is accepted, but the reported balance stays where it was. A test that
+  # runs the faulty system with this simulator sees no difference of events,
+  # so the balance check is what fails. Currency refunds are not predicted
+  # differently, since the model that uses this simulator has none.
+  @behaviour PropertyDamage.Model.Simulator
+
+  alias PropertyDamage.Next.Test.Scheme.Events.{Refunded, RefundRejected}
+  alias PropertyDamage.Next.Test.Scheme.{Refund, Simulator}
+
+  @impl true
+  def simulate(%Refund{payment: id, amount: amount}, state) do
+    %{reported: balance} = state.payments[id]
+
+    if amount > balance,
+      do: [%RefundRejected{payment: id, amount: amount, balance: balance}],
+      else: [%Refunded{payment: id, amount: amount, balance: balance}]
+  end
+
+  def simulate(command, state), do: Simulator.simulate(command, state)
+end
+
 defmodule PropertyDamage.Next.Test.Scheme.Model do
   @moduledoc false
   use PropertyDamage.Next.Model
@@ -324,6 +348,20 @@ defmodule PropertyDamage.Next.Test.Scheme.Model do
   def simulator, do: PropertyDamage.Next.Test.Scheme.Simulator
   def command_sequence_projection, do: PropertyDamage.Next.Test.Scheme.Payments
   def check_projections, do: [PropertyDamage.Next.Test.Scheme.Payments]
+end
+
+defmodule PropertyDamage.Next.Test.Scheme.SkipCreditModel do
+  @moduledoc false
+  # The base model with a simulator that predicts the `:skip_credit` fault,
+  # for the controls that show the balance check fails when the events agree.
+  use PropertyDamage.Next.Model
+
+  alias PropertyDamage.Next.Test.Scheme.Model
+
+  def steps, do: Model.steps()
+  def simulator, do: PropertyDamage.Next.Test.Scheme.SkipCreditSimulator
+  def command_sequence_projection, do: Model.command_sequence_projection()
+  def check_projections, do: Model.check_projections()
 end
 
 defmodule PropertyDamage.Next.Test.Scheme.CurrencyModel do

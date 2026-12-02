@@ -809,24 +809,27 @@ is minted by your system. While PD builds the plan, such a field holds a
 placeholder. When the leaf runs, PD replaces the placeholder with the
 value the system returned.
 
-### `compare_events:`
+### The comparison
 
-A model finds only the faults its checks catch. With
-`compare_events: true`, PD also compares each leaf's real events with the
-events the simulator predicted for it. PD compares, in order:
+A model finds only the faults its checks catch, unless PD also compares
+each leaf's real events with the events the simulator predicted for it.
+PD does this on every run, for every leaf outside lanes. There is no
+option to turn it off. PD compares, in order:
 
 1. the number of events;
 2. the module of the event at each position;
 3. every field, with `==`, through structs, maps, lists and tuples.
 
-A field whose prediction holds a placeholder equals only the real value
-that placeholder stands for. A system that answers with an id it minted
-for another command therefore differs.
+The strict rule for placeholders: a field whose prediction holds a
+placeholder equals only the real value that placeholder stands for. A
+system that answers with an id it minted for another command therefore
+differs.
 
 The comparison runs after the leaf completes and before the checks run.
+A leaf whose call fails (`{:error, reason}`) is not compared.
 A difference fails the run with
-`{:events_differ, leaf_key, predicted, real}`. The option is off by
-default.
+`{:events_differ, leaf_key, predicted, real}`, and the checks of that
+leaf do not run.
 
 The next example wraps the fixed wallet in an adapter that misreports the
 balance after a top-up of less than 5. The model's projection holds no
@@ -873,16 +876,16 @@ end
 
 options = [model: Wallet.UncheckedModel, adapter: Wallet.MisreportingAdapter, seed: 1]
 
-{:ok, _report} = PropertyDamage.Next.run(options)
-{:error, failure} = PropertyDamage.Next.run([compare_events: true] ++ options)
+{:error, failure} = PropertyDamage.Next.run(options)
 
 IO.puts(PropertyDamage.Next.Failure.format(failure))
 ```
 
-The run without the option passes. The run with it fails:
+The run fails, although no check names the fault:
 
 ```text
 Failed at step {0, 5}: {:events_differ, {{0, 5}, 0}, [%Wallet.ToppedUp{amount: 1, balance: 1}], [%Wallet.ToppedUp{amount: 1, balance: 0}]}
+Either the system under test or the simulator is wrong; PD cannot tell which.
 Steps
   {0, 5} %Wallet.TopUp{amount: 10}
     {{0, 5}, 0} %Wallet.TopUp{amount: 1}
@@ -890,18 +893,220 @@ Steps
 Shrink runs: 8
 ```
 
-The reason names the leaf `{{0, 5}, 0}`, the event the simulator
-predicted, and the event the adapter returned.
+The first line names the leaf `{{0, 5}, 0}`, the events the simulator
+predicted for it, and the events the adapter returned. The second line is
+the message of the next section.
+
+### The message
+
+`Failure.format/1` prints two things for a difference, besides the first
+line:
+
+- "Either the system under test or the simulator is wrong; PD cannot tell
+  which."
+- When PD sent the leaf assigns, the line "PD sent the leaf these
+  assigns:", then one indented line per assign with the value the adapter
+  received, then "If a correct system hides this data, the system is
+  wrong; if not, the data belongs in the command." A leaf that was sent
+  no assigns prints neither these lines nor the second text.
+
+No other failure prints them.
+
+### A value the system must mint: `external()`
+
+A field marked with `external()` in an event struct is a value the system
+mints. If the system answers `nil` there, the leaf fails with
+`:events_differ`, at the leaf that should have minted the value. Without
+this rule, the `nil` would pass the comparison and reach a later command
+that picks the value, far from the leaf at fault.
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Opened do
+  # The wallet's id is minted by the system.
+  import PropertyDamage, only: [external: 0]
+
+  defstruct [:owner, id: external()]
+end
+
+defmodule Wallet.Open do
+  use PropertyDamage.Next.Command
+
+  defstruct [:owner]
+
+  def generator(_state, fields), do: Map.merge(%{owner: member_of(["alice", "bob"])}, fields)
+end
+
+defmodule Wallet.OpenSimulator do
+  @behaviour PropertyDamage.Model.Simulator
+
+  @impl true
+  def simulate(%Wallet.Open{owner: owner}, _state), do: [%Wallet.Opened{owner: owner}]
+end
+
+defmodule Wallet.Nothing do
+  # A projection that keeps nothing: the example judges the events only.
+  use PropertyDamage.Model.Projection
+
+  @impl true
+  def init, do: %{}
+
+  @impl true
+  def apply(state, _event), do: state
+end
+
+defmodule Wallet.OpenModel do
+  use PropertyDamage.Next.Model
+
+  def steps, do: PropertyDamage.Next.StepSpec.normalize([Wallet.Open])
+  def simulator, do: Wallet.OpenSimulator
+  def command_sequence_projection, do: Wallet.Nothing
+end
+
+defmodule Wallet.OpenAdapter do
+  # Answers with the id the config holds.
+  @behaviour PropertyDamage.Next.Adapter
+
+  @impl true
+  def setup(config, _runtime), do: {:ok, config}
+
+  @impl true
+  def execute(%Wallet.Open{owner: owner}, _assigns, config),
+    do: {:ok, [%Wallet.Opened{owner: owner, id: config.id}]}
+end
+
+options = [model: Wallet.OpenModel, adapter: Wallet.OpenAdapter, seed: 1, max_plans: 1]
+
+{:ok, _report} = PropertyDamage.Next.run([config: %{id: "w-1"}] ++ options)
+{:error, failure} = PropertyDamage.Next.run([config: %{id: nil}] ++ options)
+
+IO.inspect(elem(failure.reason, 0))
+```
+
+A system that answers `"w-1"` passes. A system that answers `nil` fails
+with `:events_differ`.
+
+### A value the system may leave `nil`: `maybe_external()`
+
+Some fields are minted for some requests only, such as a code a service
+issues when it has one. Mark such a field with `maybe_external()`. It
+behaves as `external()` with one difference: a real `nil` passes. A real
+value still follows the strict rule.
+
+A later command that picks the value is then sent `nil`. Write the
+command, the simulator and the adapter so that `nil` is a valid argument
+there, or keep the model from picking the value when it may be absent.
+The next example sends the adapter's answer back through a command, and
+shows what the command receives:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Invited do
+  # The wallet's referral code: issued for some wallets only.
+  import PropertyDamage, only: [maybe_external: 0]
+
+  defstruct [:owner, code: maybe_external()]
+end
+
+defmodule Wallet.Shared do
+  defstruct [:code]
+end
+
+defmodule Wallet.Invite do
+  use PropertyDamage.Next.Command
+
+  defstruct [:owner]
+
+  def generator(_state, fields), do: Map.merge(%{owner: member_of(["alice", "bob"])}, fields)
+end
+
+defmodule Wallet.Share do
+  # Shares a referral code the model has seen issued.
+  use PropertyDamage.Next.Command
+
+  defstruct [:code]
+
+  def possible?(%{state: state}), do: state.codes != []
+
+  def generator(state, fields), do: Map.merge(%{code: member_of(state.codes)}, fields)
+end
+
+defmodule Wallet.Codes do
+  use PropertyDamage.Model.Projection
+
+  @impl true
+  def init, do: %{codes: []}
+
+  @impl true
+  def apply(state, %Wallet.Invited{code: code}), do: %{state | codes: state.codes ++ [code]}
+  def apply(state, _event), do: state
+end
+
+defmodule Wallet.CodeSimulator do
+  @behaviour PropertyDamage.Model.Simulator
+
+  @impl true
+  def simulate(%Wallet.Invite{owner: owner}, _state), do: [%Wallet.Invited{owner: owner}]
+  def simulate(%Wallet.Share{code: code}, _state), do: [%Wallet.Shared{code: code}]
+end
+
+defmodule Wallet.CodeModel do
+  use PropertyDamage.Next.Model
+
+  alias PropertyDamage.Next.StepSpec
+
+  def steps, do: StepSpec.normalize([Wallet.Invite, {Wallet.Share, when: &Wallet.Share.possible?/1}])
+  def simulator, do: Wallet.CodeSimulator
+  def command_sequence_projection, do: Wallet.Codes
+end
+
+defmodule Wallet.CodeAdapter do
+  # Answers with the code the config holds, and tells the process that runs
+  # the plan which code each share received.
+  @behaviour PropertyDamage.Next.Adapter
+
+  @impl true
+  def setup(config, _runtime), do: {:ok, config}
+
+  @impl true
+  def execute(%Wallet.Invite{owner: owner}, _assigns, config),
+    do: {:ok, [%Wallet.Invited{owner: owner, code: config.code}]}
+
+  def execute(%Wallet.Share{code: code}, _assigns, _config) do
+    send(self(), {:shared, code})
+    {:ok, [%Wallet.Shared{code: code}]}
+  end
+end
+
+options = [
+  model: Wallet.CodeModel,
+  adapter: Wallet.CodeAdapter,
+  config: %{code: nil},
+  seed: 1,
+  max_plans: 1
+]
+
+{:ok, _report} = PropertyDamage.Next.run(options)
+
+receive do
+  {:shared, code} -> IO.inspect(code)
+after
+  0 -> IO.puts("no share ran")
+end
+```
+
+The run passes, and the first share received `nil`. With `external()` in
+place of `maybe_external()`, the same system fails at the invite.
 
 What the comparison does not do:
 
 - It compares nothing inside lanes (see "Two lanes").
-- The journal does not record the option. To replay a failure the
-  comparison found, pass `compare_events: true` to
-  `PropertyDamage.Next.replay/2` again. Without it, the replay may pass.
-- A field your simulator cannot predict exactly, such as a timestamp,
-  differs on every leaf. Leave such a field out of the event struct, or
-  keep the option off for that model.
+- It does not know a field your simulator cannot know, such as a
+  timestamp or a counter, so such a field differs on every leaf. Mark
+  it `external()`, or `maybe_external()` if the system may answer `nil`:
+  the strict rule then stands in for the prediction.
+- A journal records nothing about the comparison, so a replay compares
+  as a run does.
 
 ## How the shrink reduces an expanded failure
 
@@ -938,8 +1143,7 @@ budget for such a model:
 options = [
   model: Wallet.UncheckedModel,
   adapter: Wallet.MisreportingAdapter,
-  seed: 1,
-  compare_events: true
+  seed: 1
 ]
 
 {:error, capped} = PropertyDamage.Next.run([max_shrink_runs: 3] ++ options)
@@ -1005,8 +1209,11 @@ completes, so the leaves of the two lanes fold in the order they
 complete. A check should state a bound that holds whatever the order,
 rather than compare a step with its own lane's prediction.
 
-`compare_events: true` compares the leaves of the prefix and nothing
-inside the lanes, because each lane's prediction ignores the other lane.
+The comparison covers the leaves of the prefix and nothing inside the
+lanes, because each lane's prediction ignores the other lane. For the
+same reason, a `nil` answer for a field marked `external()` inside a lane
+is not judged yet: it passes, and a later command that picks the value is
+sent `nil`.
 
 In a plan with two lanes, the shrink may also remove a lane-1 step and
 give its schedule position to the next step of lane 1, so that step runs
@@ -1022,9 +1229,10 @@ These are the limits of steps with alternatives as built:
 - **Depth.** A leaf may sit at most 32 levels below its step. A deeper
   expansion raises during generation and asks for a `when:` that stops
   it.
-- **The comparison is per leaf and exact.** `compare_events:` has one
-  form: count, module, then every field with `==`. It accepts no second
-  answer of your system, and it compares nothing inside lanes.
+- **The comparison is per leaf and exact.** It has one form: count,
+  module, then every field with `==`. It accepts no second answer of your
+  system, except `nil` for a field marked `maybe_external()`, and it
+  compares nothing inside lanes.
 - **Lanes predict alone.** A model whose prediction for one lane depends
   on what the other lane did is not supported.
 - **The failure names the step.** A failure other than `:events_differ`

@@ -28,17 +28,18 @@ defmodule PropertyDamage.Next.Execution do
   # checks run with the leaf's command, when it completes, so leaves of two
   # lanes fold in the order they complete.
   #
-  # With `compare_events: true`, a completed leaf's real events are first
-  # compared with the events the plan predicted for it: the count, then the
-  # module at each position, then every field. A field whose prediction
-  # holds a placeholder equals only the value the placeholder resolves to
-  # from the real events stored so far, this leaf's included; one that does
-  # not resolve differs. A stamped mint marker equals only the value sent
-  # for it; one without a stamp differs. A difference fails the leaf before
-  # its checks run. `compared/3` decides which leaves are compared: no leaf
-  # of a lane step is, since each lane was predicted as if the other did not
-  # run, so nothing inside the lanes is compared. A leaf whose call fails is
-  # not compared.
+  # A completed leaf's real events are first compared with the events the
+  # simulator predicted for it: the count, then the module at each
+  # position, then every field. A field whose prediction holds a
+  # placeholder equals only the value the placeholder resolves to from the
+  # real events stored so far, this leaf's included; one that does not
+  # resolve differs, and so does one that resolves to `nil` unless the
+  # placeholder accepts a real `nil` (see `accepts_nil?/2`). A stamped mint
+  # marker equals only the value sent for it; one without a stamp differs.
+  # A difference fails the leaf before its checks run. `compared/3` decides
+  # which leaves are compared: no leaf of a lane step is yet, since each
+  # lane was predicted as if the other did not run, so nothing inside the
+  # lanes is compared. A leaf whose call fails is not compared.
   #
   # Before a leaf reaches the adapter, its command and assigns are made
   # concrete. A placeholder becomes the value the system minted: the field at
@@ -79,26 +80,33 @@ defmodule PropertyDamage.Next.Execution do
           | {:events_differ, term(), [struct()], [struct()]}
 
   @doc """
-  Executes `plan`. Returns `:ok`, or `{:error, step_key, reason}` for the
-  step of the first failing leaf; a failing setup has `nil` as its step key.
+  Executes `plan`. Returns `:ok`, or `{:error, step_key, reason, sent}` for
+  the step of the first failing leaf. `sent` is the assigns map the adapter
+  received for that leaf when the leaf completed and then failed, its
+  events differing from the prediction or a check failing; it is `nil` for
+  any other failure. A failing setup has `nil` as its step key.
 
   Options: `:ignored` lists the assign keys the adapter's target ignores
-  (default `[]`), `:counts` is an `AssignCounts` table that receives the
+  (default `[]`), and `:counts` is an `AssignCounts` table that receives the
   assigns the leaves set and the adapter acknowledges (default `nil`: none
-  counted), and `:compare_events` compares each leaf's real events with its
-  predicted ones (default `false`). The adapter's acknowledgments are
-  checked either way, and the two errors they can raise leave this function
-  as raises. A failing setup has `nil` as its step key, and the context set
-  up is torn down.
+  counted). The adapter's acknowledgments are checked, and the two errors
+  they can raise leave this function as raises. A failing setup has `nil`
+  as its step key, and the context set up is torn down.
   """
   @spec run(Plan.t(), module(), term(), [module()], keyword()) ::
-          :ok | {:error, term(), reason()}
+          :ok | {:error, term(), reason(), map() | nil}
   def run(%Plan{} = plan, adapter, config, projections, opts \\ []) do
     checks = Checks.init(projections)
 
-    with_context(adapter, config, fn context ->
-      execute(plan, open(plan, adapter, context, checks, opts))
-    end)
+    result =
+      with_context(adapter, config, fn context ->
+        execute(plan, open(plan, adapter, context, checks, opts))
+      end)
+
+    case result do
+      {:error, step, reason} -> {:error, step, reason, nil}
+      other -> other
+    end
   end
 
   # Calls `fun` with a context the adapter set up, and tears it down after.
@@ -117,7 +125,8 @@ defmodule PropertyDamage.Next.Execution do
   end
 
   # One execution: its own context, checks, nonce, the events its leaves
-  # returned, and the plan's predictions with whether they are compared.
+  # returned, the plan's predictions, and the placeholders that accept a
+  # real nil.
   defp open(plan, adapter, context, checks, opts) do
     %{
       adapter: adapter,
@@ -127,8 +136,8 @@ defmodule PropertyDamage.Next.Execution do
       checks: checks,
       ignored: Keyword.get(opts, :ignored, []),
       counts: Keyword.get(opts, :counts),
-      compare: Keyword.get(opts, :compare_events, false),
-      predicted: plan.predicted
+      predicted: plan.predicted,
+      nullable: plan.nullable
     }
   end
 
@@ -184,13 +193,15 @@ defmodule PropertyDamage.Next.Execution do
     {lane.(0), lane.(1), lane.(2)}
   end
 
-  # Prefix steps run one after another, each driven to completion.
+  # Prefix steps run one after another, each driven to completion. A
+  # failure is `{:error, key, reason}`, or `{:error, key, reason, sent}`
+  # for a leaf that completed and then failed.
   defp prefix([], run), do: {:ok, run}
 
   defp prefix([step | rest], run) do
     case whole(step, run) do
       {:ok, run} -> prefix(rest, run)
-      {:error, key, reason} -> {:error, key, reason}
+      failed -> failed
     end
   end
 
@@ -202,7 +213,7 @@ defmodule PropertyDamage.Next.Execution do
     |> Enum.reduce_while({:ok, run}, fn leaf, {:ok, run} ->
       case drive(start(leaf, key, run), run) do
         {:ok, run} -> {:cont, {:ok, run}}
-        {:error, _step, _reason} = failed -> {:halt, failed}
+        failed -> {:halt, failed}
       end
     end)
   end
@@ -216,7 +227,7 @@ defmodule PropertyDamage.Next.Execution do
 
   defp drive({:open, open}, run), do: drive(continue(open, run), run)
   defp drive({:done, open, events}, run), do: complete(open, events, run)
-  defp drive({:error, key, reason}, _run), do: {:error, key, reason}
+  defp drive({:error, _key, _reason} = failed, _run), do: failed
 
   # The leaves of a lane's steps in run order, each with its step's key and
   # its index `k` among that step's leaves, from 0.
@@ -314,6 +325,7 @@ defmodule PropertyDamage.Next.Execution do
         key: key,
         step: step,
         command: command,
+        assigns: assigns,
         running: running,
         point: 1,
         continuation: nil
@@ -361,15 +373,22 @@ defmodule PropertyDamage.Next.Execution do
 
   # A completed leaf: its events stored for the placeholders that name
   # them, compared with its prediction, then folded and checked with the
-  # leaf's command. A failure names the leaf's step.
-  defp complete(%{key: key, step: step, command: command}, events, run) do
+  # leaf's command. A failure names the leaf's step and the assigns the
+  # adapter received for the leaf.
+  defp complete(%{key: key, step: step, command: command, assigns: assigns}, events, run) do
     run = %{run | events: Map.put(run.events, key, events)}
 
     # The comparison sits outside the rescue below: a plan without a
     # prediction for the leaf is a fault of the engine, not of the system.
-    case compare(run, step, key, events) do
-      :ok -> fold(run, step, command, events)
-      {:error, reason} -> {:error, step, reason}
+    result =
+      case compare(run, step, key, events) do
+        :ok -> fold(run, step, command, events)
+        {:error, reason} -> {:error, step, reason}
+      end
+
+    case result do
+      {:ok, run} -> {:ok, run}
+      {:error, step, reason} -> {:error, step, reason, assigns}
     end
   end
 
@@ -387,11 +406,11 @@ defmodule PropertyDamage.Next.Execution do
   # --- The comparison
 
   # Whether leaf `key` of step `step` is compared with its prediction, and
-  # the reason a difference fails it with. No leaf is compared when the
-  # option is off, nor a leaf of a lane step, since each lane was predicted
-  # as if the other did not run. A plan holds a prediction for every leaf it
-  # sends, so a leaf without one breaks an invariant of the engine: it raises.
-  defp compared(%{compare: false}, _step, _key), do: :skip
+  # the reason a difference fails it with. Every leaf is compared except a
+  # leaf of a lane step, which is not compared yet, since each lane was
+  # predicted as if the other did not run. A plan holds a prediction for
+  # every leaf it sends, so a leaf without one breaks an invariant of the
+  # engine: it raises.
   defp compared(_run, {lane, _slot}, _key) when lane in [1, 2], do: :skip
 
   defp compared(run, _step, key) do
@@ -419,9 +438,11 @@ defmodule PropertyDamage.Next.Execution do
   # its module, field by field; a map by its keys and values; a list by its
   # length and elements; a tuple element by element; anything else by `==`.
   # A placeholder equals only the value it resolves to from the real events
-  # stored so far, and a stamped mint marker only the value sent for it.
+  # stored so far, and a stamped mint marker only the value sent for it. A
+  # placeholder that resolves to nil differs unless it accepts a real nil.
   defp same?(%Placeholder{} = placeholder, real, run) do
     case minted(placeholder, run.events) do
+      {:ok, nil} -> accepts_nil?(placeholder, run) and real == nil
       {:ok, value} -> value == real
       :error -> false
     end
@@ -454,6 +475,13 @@ defmodule PropertyDamage.Next.Execution do
        do: same?(Tuple.to_list(predicted), Tuple.to_list(real), run)
 
   defp same?(predicted, real, _run), do: predicted == real
+
+  # The nil rule, in one place: whether the system may answer `nil` for the
+  # value a placeholder stands for. A field marked `maybe_external()` may be
+  # left nil; one marked `external()` must be minted, so a real nil differs
+  # from its prediction.
+  defp accepts_nil?(%Placeholder{} = placeholder, run),
+    do: MapSet.member?(run.nullable, placeholder)
 
   # The running step as `Runtime.ack/2` sees it, with the step's set
   # assigns counted: an assign is set when its drawn value is truthy.
@@ -557,6 +585,11 @@ defmodule PropertyDamage.Next.Execution do
 
   defp concrete_list(tail, _position, _key, _path, _run), do: tail
 
+  # The raise below is reached only from a leaf that is not compared: a
+  # compared leaf whose events lack a placeholder's value already failed
+  # with a difference at the leaf that should have minted it. A lane leaf
+  # is not compared, so a later leaf of the lanes that names a value it
+  # did not return reaches this raise.
   defp resolve(%Placeholder{step: step, event_index: index, path: path} = placeholder, events) do
     case minted(placeholder, events) do
       {:ok, value} ->

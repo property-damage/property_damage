@@ -24,8 +24,7 @@ defmodule PropertyDamage.Next.LedgerCompareEventsTest do
       seed: seed,
       max_steps: 10,
       max_plans: 20,
-      shrink: false,
-      compare_events: true
+      shrink: false
     )
   end
 

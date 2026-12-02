@@ -122,7 +122,8 @@ defmodule PropertyDamage.Next.Generation do
       mode: Keyword.get(opts, :dependent_stream_data, :warn),
       kept: [],
       eligible: MapSet.new(),
-      predicted: %{}
+      predicted: %{},
+      nullable: MapSet.new()
     }
 
     max_steps = Keyword.fetch!(opts, :max_steps)
@@ -136,7 +137,8 @@ defmodule PropertyDamage.Next.Generation do
       kept: Enum.reverse(acc.kept),
       eligible: acc.eligible |> MapSet.to_list() |> Enum.sort(),
       schedule: schedule,
-      predicted: acc.predicted
+      predicted: acc.predicted,
+      nullable: acc.nullable
     }
 
     {plan, Enum.reverse(acc.drawn)}
@@ -379,14 +381,21 @@ defmodule PropertyDamage.Next.Generation do
   end
 
   defp predict(command, key, acc) do
+    simulated = acc.simulator.simulate(command, acc.state)
+
     events =
-      command
-      |> acc.simulator.simulate(acc.state)
+      simulated
       |> Enum.with_index()
       |> Enum.map(fn {event, index} -> mark_externals(event, key, index, []) end)
 
+    nullable =
+      for {event, index} <- Enum.with_index(simulated),
+          path <- maybe_paths(event, []),
+          into: acc.nullable,
+          do: %Placeholder{step: key, event_index: index, path: Enum.reverse(path)}
+
     state = Enum.reduce(events, acc.state, &acc.projection.apply(&2, &1))
-    %{acc | state: state, predicted: Map.put(acc.predicted, key, events)}
+    %{acc | state: state, predicted: Map.put(acc.predicted, key, events), nullable: nullable}
   end
 
   # --- Levels and leaves
@@ -839,4 +848,35 @@ defmodule PropertyDamage.Next.Generation do
     ]
 
   defp mark_list(tail, _position, _key, _index, _path), do: tail
+
+  # The paths, innermost key first, of the maybe_external() markers in a
+  # simulated event: the placeholders generation puts there are the ones
+  # the system may answer nil for. It walks the event as mark_externals/4
+  # does, so the two agree on every path.
+  defp maybe_paths(value, path) do
+    cond do
+      External.maybe_external?(value) ->
+        [path]
+
+      External.external?(value) ->
+        []
+
+      is_struct(value) ->
+        value |> Map.from_struct() |> Enum.flat_map(fn {k, v} -> maybe_paths(v, [k | path]) end)
+
+      is_map(value) ->
+        Enum.flat_map(value, fn {k, v} -> maybe_paths(v, [k | path]) end)
+
+      is_list(value) ->
+        maybe_list(value, 0, path)
+
+      true ->
+        []
+    end
+  end
+
+  defp maybe_list([head | tail], position, path),
+    do: maybe_paths(head, [position | path]) ++ maybe_list(tail, position + 1, path)
+
+  defp maybe_list(_tail, _position, _path), do: []
 end

@@ -151,8 +151,7 @@ defmodule PropertyDamage.Next.ShrinkDifferenceKindTest do
       seed: seed,
       max_steps: 8,
       max_plans: 200,
-      max_shrink_runs: 1_000,
-      compare_events: true
+      max_shrink_runs: 1_000
     )
   end
 

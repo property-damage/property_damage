@@ -23,5 +23,5 @@
   ],
   compare: :ignore_ids,
   max_commands: 12,
-  run_opts: [compare_events: true]
+  run_opts: []
 }

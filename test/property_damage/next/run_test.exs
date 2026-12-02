@@ -3,7 +3,17 @@ defmodule PropertyDamage.Next.RunTest do
 
   alias PropertyDamage.Next
   alias PropertyDamage.Next.{Failure, Journal, Step}
-  alias PropertyDamage.Next.Test.Scheme.{Adapter, CurrencyModel, Model, Refund, RefundedTotal}
+
+  alias PropertyDamage.Next.Test.Scheme.{
+    Adapter,
+    CurrencyModel,
+    Model,
+    Refund,
+    RefundedTotal,
+    SkipCreditModel
+  }
+
+  alias PropertyDamage.Next.Test.Scheme.Events.Refunded
   alias PropertyDamage.Next.Test.Terms
 
   defmodule Tripwires do
@@ -136,10 +146,26 @@ defmodule PropertyDamage.Next.RunTest do
       end
     end
 
-    test "a seeded fault fails the run with the check's name" do
+    test "a seeded fault fails the run at the refund, whose reported balance differs from the predicted one" do
+      # The fault leaves the balance where it was, so the refund's events
+      # differ from the prediction before the balance check runs.
+      for seed <- @seeds do
+        assert {:error, %Failure{step: step} = failure} =
+                 run(seed: seed, config: %{fault: :skip_credit})
+
+        assert {:events_differ, ^step, [%Refunded{} = predicted], [%Refunded{} = real]} =
+                 failure.reason
+
+        assert %Refund{} = Enum.find(failure.plan.steps, &(&1.key == step)).command
+        assert real.amount == predicted.amount
+        assert real.balance > predicted.balance
+      end
+    end
+
+    test "control: with a simulator that predicts the fault, the events agree and the run fails with the check's name" do
       for seed <- @seeds do
         assert {:error, %Failure{reason: {:check, :balance_matches, message}}} =
-                 run(seed: seed, config: %{fault: :skip_credit})
+                 run(model: SkipCreditModel, seed: seed, config: %{fault: :skip_credit})
 
         assert message =~ "the model expects"
       end

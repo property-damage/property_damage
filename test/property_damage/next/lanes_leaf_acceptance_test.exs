@@ -133,31 +133,16 @@ defmodule PropertyDamage.Next.LanesLeafAcceptanceTest do
       inside = for {seed, _, verdict} <- rows, inside?(verdict), do: seed
       ambiguous = for {seed, _, {:ambiguous, _}} <- rows, do: seed
 
-      compared_failed =
-        for seed <- @correct_seeds,
-            plan = Next.plan(Model, seed, @lanes),
-            match?(
-              {:error, _},
-              Next.replay(plan.journal,
-                model: Model,
-                adapter: CardPayments.Adapter,
-                compare_events: true
-              )
-            ),
-            do: seed
-
       IO.puts(
         "correct service, two lanes: failed #{length(failed)} of #{length(@correct_seeds)}; " <>
           "plans with a leaf of the other lane inside an expanded step " <>
           "#{length(inside)} of #{length(@correct_seeds)} (every interleaving agrees), " <>
           "#{length(strict)} of #{length(@correct_seeds)} (one interleaving only); " <>
-          "ambiguous #{length(ambiguous)}; " <>
-          "with compare_events failed #{length(compared_failed)} of #{length(@correct_seeds)}"
+          "ambiguous #{length(ambiguous)}"
       )
 
       assert failed == []
       assert length(inside) >= 35
-      assert compared_failed == []
     end
   end
 

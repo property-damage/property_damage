@@ -79,10 +79,11 @@ defmodule PropertyDamage.Next.Test.Retry.Adapter do
   @moduledoc false
   # Records what the system receives. Config key `:recorder`: a pid that gets
   # `{:retry_received, kind, fields}` for each call, `fields` being exactly
-  # the values sent to the system.
+  # the values sent to the system. A payment is answered with the event that
+  # holds the amount and the key as received, which is the predicted event.
   @behaviour PropertyDamage.Next.Adapter
 
-  alias PropertyDamage.Next.Test.Retry.{Again, Pay}
+  alias PropertyDamage.Next.Test.Retry.{Again, Pay, Sent}
 
   @impl true
   def setup(config, _runtime), do: {:ok, %{recorder: config[:recorder]}}
@@ -90,7 +91,7 @@ defmodule PropertyDamage.Next.Test.Retry.Adapter do
   @impl true
   def execute(%Pay{amount: amount, key: key, request: request}, _assigns, context) do
     record(context, :pay, %{amount: amount, key: key, request: request})
-    {:ok, []}
+    {:ok, [%Sent{amount: amount, key: key}]}
   end
 
   def execute(%Again{original: %{amount: amount, key: key}}, _assigns, context) do

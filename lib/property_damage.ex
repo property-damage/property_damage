@@ -1259,12 +1259,45 @@ defmodule PropertyDamage do
   time are not supported. If you need a variable number of external IDs,
   mark the entire list as `external()` and have the SUT return the complete list.
 
+  ## A Real nil
+
+  Today's engine resolves a real `nil` for a field marked `external()` to
+  `nil`, and does not tell `external()` from `maybe_external/0`. The new
+  engine (`PropertyDamage.Next`) fails a real `nil` for a field marked
+  `external()` at the leaf that should have minted it, and accepts it for a
+  field marked `maybe_external()`.
+
   ## See Also
 
   - `PropertyDamage.External` - Implementation details and path detection
+  - `maybe_external/0` - A server-generated field the system may leave `nil`
   """
   @spec external() :: PropertyDamage.External.t()
   defdelegate external(), to: PropertyDamage.External
+
+  @doc """
+  Mark a field as server-generated where the system may also leave it `nil`.
+
+  Use `maybe_external()` as the default value of an event field the System
+  Under Test may mint or may leave `nil`, such as a ticket issued only for
+  some requests.
+
+      defmodule MyApp.Events.RequestHandled do
+        import PropertyDamage, only: [maybe_external: 0]
+
+        defstruct [:request_id, ticket: maybe_external()]
+      end
+
+  Today's engine (`PropertyDamage.run/1`) does not tell `maybe_external()`
+  from `external()`: both become placeholders, both resolve to the real
+  value, and a real `nil` resolves to `nil` for either. The new engine
+  (`PropertyDamage.Next`) fails a real `nil` for a field marked `external()`
+  at the leaf that should have minted it, and accepts it for a field marked
+  `maybe_external()`: a later command that picks the value is sent `nil`.
+  A real value behaves the same under either marker.
+  """
+  @spec maybe_external() :: PropertyDamage.External.Maybe.t()
+  defdelegate maybe_external(), to: PropertyDamage.External
 
   @doc """
   Mark a command field as a client-minted, run-scoped value (DR-034).

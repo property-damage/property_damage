@@ -14,10 +14,64 @@ defmodule PropertyDamage.Next.FullRefundTest do
   alias PropertyDamage.Next
   alias PropertyDamage.Next.{Failure, Journal, Model, Placeholder, Step}
   alias PropertyDamage.Next.Test.FullRefund
+  alias PropertyDamage.Next.Test.FullRefund.Events.Refunded
   alias PropertyDamage.Next.Test.FullRefund.{Pay, Refund}
   alias PropertyDamage.Next.Test.Surface
 
   @bug :lost_full_refund
+
+  defmodule LostRefundProjection do
+    @moduledoc false
+    # The model's sequence projection, plus the amount of each payment,
+    # which the seeded bug reads.
+    use PropertyDamage.Model.Projection
+
+    alias PropertyDamage.Next.Test.FullRefund.Events.Paid
+    alias PropertyDamage.Next.Test.FullRefund.Projection
+
+    @impl true
+    def init, do: Map.put(Projection.init(), :amounts, %{})
+
+    @impl true
+    def apply(state, %Paid{payment: id, amount: amount} = paid),
+      do: state |> Projection.apply(paid) |> put_in([:amounts, id], amount)
+
+    def apply(state, event), do: Projection.apply(state, event)
+  end
+
+  defmodule LostRefundSimulator do
+    @moduledoc false
+    # Predicts what the system with the seeded bug answers: a refund that
+    # empties a payment above 100 leaves the reported balance where it was.
+    @behaviour PropertyDamage.Model.Simulator
+
+    alias PropertyDamage.Next.Test.FullRefund.Events.Refunded
+    alias PropertyDamage.Next.Test.FullRefund.{Refund, Simulator}
+
+    @impl true
+    def simulate(%Refund{payment: id, amount: amount}, state) do
+      %{expected: balance} = state.payments[id]
+      lost? = state.amounts[id] > 100 and amount == balance
+      left = if lost?, do: balance, else: balance - amount
+      [%Refunded{payment: id, amount: amount, balance: left}]
+    end
+
+    def simulate(command, state), do: Simulator.simulate(command, state)
+  end
+
+  defmodule LostRefundModel do
+    @moduledoc false
+    # The worked example's model with the simulator above: with the bug on,
+    # its events agree with the system's, so the balance check is what fails.
+    use PropertyDamage.Next.Model
+
+    alias PropertyDamage.Next.FullRefundTest.{LostRefundProjection, LostRefundSimulator}
+
+    def steps, do: FullRefund.Model.steps()
+    def simulator, do: LostRefundSimulator
+    def command_sequence_projection, do: LostRefundProjection
+    def check_projections, do: FullRefund.Model.check_projections()
+  end
 
   defp payment(step), do: %Placeholder{step: step, event_index: 0, path: [:payment]}
 
@@ -50,15 +104,33 @@ defmodule PropertyDamage.Next.FullRefundTest do
     )
   end
 
-  defp run(seed, adapter, log) do
+  defp replay_with(journal, model) do
+    Next.replay(journal,
+      model: model,
+      adapter: FullRefund.Adapter,
+      config: %{bug: @bug, fire_log: nil}
+    )
+  end
+
+  defp run(seed, adapter, log, model \\ FullRefund.Model) do
     Next.run(
-      model: FullRefund.Model,
+      model: model,
       adapter: adapter,
       seed: seed,
       max_steps: 6,
       max_plans: 200,
       config: %{bug: @bug, fire_log: log}
     )
+  end
+
+  # The refund's reported balance is the one field that differs: the bug
+  # leaves it at the payment's amount, where the model predicts 0.
+  defp assert_balance_differs({:events_differ, _key, [predicted], [real]}) do
+    assert %Refunded{} = predicted
+    assert %Refunded{} = real
+    assert real.amount == predicted.amount
+    assert predicted.balance == 0
+    assert real.balance == real.amount
   end
 
   defp with_log(fun) do
@@ -101,8 +173,17 @@ defmodule PropertyDamage.Next.FullRefundTest do
       assert refund == %Refund{payment: payment({0, 1}), amount: 400}
       assert plan.journal.entries[{{0, 2}, :command, :amount}] == {:integer, 400, 1..400}
 
-      assert {:error, %Failure{step: {0, 2}, reason: {:check, :balance_matches, _}}} =
+      assert {:error, %Failure{step: {0, 2}, reason: {:events_differ, {0, 2}, _, _} = reason}} =
                replay(edited)
+
+      assert_balance_differs(reason)
+    end
+
+    test "control: with a simulator that predicts the bug, the same plan fails the balance check" do
+      edited = journal(400, 665, 1..665)
+
+      assert {:error, %Failure{step: {0, 2}, reason: {:check, :balance_matches, _}}} =
+               replay_with(edited, LostRefundModel)
     end
 
     test "a shrink ends on a plan no larger than the one found, failing the same way and replaying identically" do
@@ -113,8 +194,12 @@ defmodule PropertyDamage.Next.FullRefundTest do
             {:error, %Failure{} = failure} <- [run(seed, FullRefund.Adapter, nil)] do
           original = Surface.field(failure, :original)
 
-          assert {:check, :balance_matches, _} = failure.reason
-          assert {:check, :balance_matches, _} = original.reason
+          assert {:events_differ, key, _, _} = failure.reason
+          assert key == failure.step
+          assert_balance_differs(failure.reason)
+          assert {:events_differ, original_key, _, _} = original.reason
+          assert original_key == original.step
+          assert_balance_differs(original.reason)
           assert length(failure.plan.steps) <= length(original.plan.steps)
 
           loaded = failure.journal |> Journal.to_binary() |> Journal.from_binary()
@@ -123,6 +208,20 @@ defmodule PropertyDamage.Next.FullRefundTest do
           assert again.withdrawn == failure.withdrawn
           assert again.step == failure.step
           assert again.reason == failure.reason
+          seed
+        end
+
+      assert length(found) >= 3
+    end
+
+    test "control: with a simulator that predicts the bug, a shrink fails the balance check" do
+      found =
+        for seed <- 1..6,
+            {:error, %Failure{} = failure} <- [
+              run(seed, FullRefund.Adapter, nil, LostRefundModel)
+            ] do
+          assert {:check, :balance_matches, _} = failure.reason
+          assert {:check, :balance_matches, _} = Surface.field(failure, :original).reason
           seed
         end
 
