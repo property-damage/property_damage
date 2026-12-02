@@ -13,8 +13,8 @@ defmodule PropertyDamage.Next.Checks do
   # check form raises, so no check is skipped without a word.
   #
   # A projection that declares any `@compare` is refused when the model
-  # loads: this engine runs one execution of each plan, so it has nothing to
-  # compare.
+  # loads: a run has one target, so there is nothing to compare across
+  # targets.
   #
   # After a step, every projection first folds all of the step's events; then
   # the checks the command triggers run, then those each event triggers, in

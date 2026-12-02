@@ -8,6 +8,30 @@ defmodule PropertyDamage.Next do
   and executes plans until one fails or the plan budget is spent, and
   `replay/2` rebuilds the plan of a saved journal, or of its saved binary,
   and executes it once.
+
+  ## The parts of a run
+
+  A run needs a model and an adapter, and the model brings the rest:
+
+    * the model (`PropertyDamage.Next.Model`) lists step specs, and names
+      a simulator, a command-sequence projection and, if it wants more
+      checks, further check projections;
+    * each spec names a command module (`PropertyDamage.Next.Command`),
+      which defines the command's struct and the generator of its fields;
+    * the simulator (`PropertyDamage.Model.Simulator`) predicts the events
+      of each drawn command from the predicted state, and the
+      command-sequence projection (`PropertyDamage.Model.Projection`) folds
+      those events into the state that the next draw reads;
+    * the adapter (`PropertyDamage.Next.Adapter`) sends each command to the
+      system under test and answers with the events it observed. PD folds
+      those real events into the same projections, and the `@check`
+      functions of the projections decide whether the run fails.
+
+  A spec may also carry alternatives: several ways to run one drawn step,
+  such as the command as drawn, or a sequence of other commands. See
+  `PropertyDamage.Next.StepSpec` for `rewrite/2` and the shape of the
+  alternatives, and `PropertyDamage.Next.Step` for the leaves that a step
+  with alternatives sends.
   """
 
   require Logger
@@ -112,12 +136,6 @@ defmodule PropertyDamage.Next do
       schedule position for each point a lane-1 leaf may have, so the bound
       lets the whole schedule be drawn before anything runs
 
-  `:lane_steps` or `:yields` given without `lanes: 2` raises
-  `ArgumentError`. A journal records its lanes: one lane when it holds no
-  lanes, as every journal saved before lanes existed does. A plan rebuilt
-  from it has the lanes it recorded, and each of `:lanes`, `:lane_steps`
-  and `:yields` the caller gives must equal the journal's, or
-  `ArgumentError` is raised.
     * `:engine` - the module that draws each value (default
       `PropertyDamage.Next.Engine.Native`)
     * `:dependent_stream_data` - `:warn` (default) or `:raise`: what to do
@@ -126,6 +144,13 @@ defmodule PropertyDamage.Next do
       per site and lists the site in the plan's `kept`; `:raise` raises
       `PropertyDamage.Next.DependentStreamDataError` at its first draw. See
       `PropertyDamage.Next.Engine`.
+
+  `:lane_steps` or `:yields` given without `lanes: 2` raises
+  `ArgumentError`. A journal records its lanes: one lane when it holds no
+  lanes, as every journal saved before lanes existed does. A plan rebuilt
+  from it has the lanes it recorded, and each of `:lanes`, `:lane_steps`
+  and `:yields` the caller gives must equal the journal's, or
+  `ArgumentError` is raised.
   """
   @spec plan(module(), integer() | Journal.t(), keyword()) :: Plan.t()
   def plan(model, seed_or_journal, opts \\ []) when is_atom(model) do
@@ -279,11 +304,11 @@ defmodule PropertyDamage.Next do
   like the ignored case, it is misuse of PD and is neither a failure nor
   shrunk.
 
-  Raises `ArgumentError` when the model's check projections or its
-  command-sequence projection declare a check form this engine does not run
-  yet; it runs `@check every: N` and `@check every: CommandModule`. Any
-  `@compare` raises: this engine runs each plan once, so it has nothing to
-  compare.
+  Raises `ArgumentError`, before the first plan, when the model's check
+  projections or its command-sequence projection declare a check form this
+  engine does not run; it runs `@check every: N` and
+  `@check every: CommandModule`. Any `@compare` raises as well: a run has
+  one target, so there is nothing to compare across targets.
   """
   @spec run(keyword()) :: {:ok, Report.t()} | {:error, Failure.t()}
   def run(opts) do
@@ -503,20 +528,28 @@ defmodule PropertyDamage.Next do
   The plan is built as `plan/3` rebuilds it, so a journal saved from a
   failure gives back the failing plan. A journal recorded on a different
   spec list raises `PropertyDamage.Next.ModelChangedError` before the
-  adapter is called. Returns `{:ok, %{plans: 1}}` or
+  adapter is called. Returns `{:ok, %{plans: 1, kept: kept}}` or
   `{:error, %PropertyDamage.Next.Failure{}}` with `plan_number` 1. `kept`
   in either lists the plan's kept sites, as for `run/1`.
 
-  Options are those of `run/1` without `:seed` and `:max_plans`. The
-  journal records the number of slots, so `:max_steps` is not needed; if
-  given, it must equal the journal's number of slots, or `ArgumentError`
-  is raised. The journal also records its lanes, so `:lanes`,
-  `:lane_steps` and `:yields` are not needed either; each one given must
-  equal what the journal recorded, or `ArgumentError` is raised. The
-  replay runs the journal's schedule, so a deterministic adapter replays a
-  two-lane plan in the same interleaving. A two-lane journal of a model
-  with alternatives that holds a schedule entry of a whole step raises
-  `ArgumentError`, as for `plan/3`.
+  Options, as for `run/1`:
+
+    * `:model` and `:adapter` (required)
+    * `:config` and `:ignored_assigns`
+    * `:engine`, `:dependent_stream_data` and `:compare_events`
+    * `:max_steps`, `:lanes`, `:lane_steps` and `:yields`
+
+  `replay/2` takes no `:seed`, `:max_plans`, `:shrink`, `:max_shrink_runs`
+  or `:never_drawn`: it builds one plan and neither shrinks nor searches,
+  and any of them raises `ArgumentError`. The journal records the number of
+  slots, so `:max_steps` is not needed; if given, it must equal the
+  journal's number of slots, or `ArgumentError` is raised. The journal also
+  records its lanes, so `:lanes`, `:lane_steps` and `:yields` are not
+  needed either; each one given must equal what the journal recorded, or
+  `ArgumentError` is raised. The replay runs the journal's schedule, so a
+  deterministic adapter replays a two-lane plan in the same interleaving. A
+  two-lane journal of a model with alternatives that holds a schedule entry
+  of a whole step raises `ArgumentError`, as for `plan/3`.
 
   The journal does not record `:compare_events`. A journal saved from a
   failure with `{:events_differ, leaf_key, predicted, real}` replays to

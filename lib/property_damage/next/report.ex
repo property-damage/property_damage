@@ -14,8 +14,9 @@ defmodule PropertyDamage.Next.Report do
       so the list is empty unless the run failed on a shrunk plan
     * `kept` - the sites where PD's engine drew a dependent StreamData
       generator it cannot fit (see `PropertyDamage.Next.Plan`)
-    * `layers` - one `%{layer: name, specs_changed: n}` per layer applied to
-      the model's specs, in application order. A layer that matched nothing
+    * `layers` - one `%{layer: name, specs_changed: n}` per function applied
+      to the model's specs by `PropertyDamage.Next.StepSpec.transform/2` or
+      `rewrite/2`, in application order. A layer that matched nothing
       shows `specs_changed: 0`, which is how a misspelled layer shows up. The
       name is `"Mod.fun/arity"` for a captured function
     * `never_drawn` - one `%{spec: id, command: module, reason: reason}` for
@@ -26,11 +27,10 @@ defmodule PropertyDamage.Next.Report do
     * `assigns` - `%{target => rows}`, where the target is the adapter module
       and each row is `%{command: module, key: atom, set: n, acknowledged: n}`:
       how many executed leaves of the search plans set the assign, and how
-      many times the adapter acknowledged it. Only keys some leaf set have a
-      row.
-      The plans the shrink executes are not counted
-      The map is keyed by target so a run with several targets needs no new
-      shape
+      many times the adapter acknowledged it. A step without alternatives
+      counts as one leaf. Only keys some leaf set have a row. The plans the
+      shrink executes are not counted. The map is keyed by target, and a
+      run has one target
 
   The counts exist to catch an assign that no port acts on: a fault the model
   draws and the adapter silently ignores, such as a misspelled clause. See
