@@ -2,8 +2,8 @@
 # assign of each entry of a split and the service reads it from the assigns of
 # the leaf. A payment gets at most one refund step, so the third refund comes
 # only from a refund that splits twice. The smallest failing plan pays 4, then
-# refunds 3 as three express refunds of 1. The plan below lists commands only:
-# their express field stays false, and the express assigns are not part of it.
+# refunds 3 as three express refunds of 1. The refund command has no express
+# field, so the plan shows each leaf's express assign under path.
 %PropertyDamage.Corpus.Entry{
   name: "third_express_refund_by_assign",
   engine: PropertyDamage.Corpus.Engine.Next,
@@ -17,11 +17,10 @@
       command: :refund,
       payment: :id,
       amount: 3,
-      express: false,
       path: [
-        %{command: :refund, payment: :id, amount: 1, express: false},
-        %{command: :refund, payment: :id, amount: 1, express: false},
-        %{command: :refund, payment: :id, amount: 1, express: false}
+        %{command: :refund, payment: :id, amount: 1, express: true},
+        %{command: :refund, payment: :id, amount: 1, express: true},
+        %{command: :refund, payment: :id, amount: 1, express: true}
       ]
     }
   ],

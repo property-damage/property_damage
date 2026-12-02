@@ -14,7 +14,7 @@ defmodule PropertyDamage.Corpus.Engine.Next do
     * `shrink_runs` is the number of plans the shrink executed.
     * `shrunk` is the final plan of the shrink, normalized to plain maps. A
       step that runs a path other than the plain one also has `path:`, the
-      path's commands as plain maps.
+      path's leaves as plain maps, each with the leaf's truthy assigns.
     * `kept` is the run's kept list: the sites where a `from/2` function
       or a dependent assign returned a StreamData generator.
 
@@ -220,11 +220,10 @@ defmodule PropertyDamage.Corpus.Engine.Next do
   # A step becomes its command's map plus the step's truthy assigns, so a
   # fault a layer set (such as a lost response) is part of the plan.
   # A step in a lane also says which one, so a plan shows the steps that overlap.
-  # A step that runs a path other than the plain one lists the path's
-  # commands as plain maps under `:path`.
-  defp plain_step(%Step{key: step_key, command: command, assigns: assigns, path: path}) do
-    truthy = for {key, value} <- assigns, value, into: %{}, do: {key, plain_value(value)}
-    plain = Map.merge(plain_command(command), truthy)
+  # A step that runs a path other than the plain one lists the path's leaves
+  # under `:path`, each as its command's map plus the leaf's truthy assigns.
+  defp plain_step(%Step{key: step_key, command: command, assigns: assigns, path: path} = step) do
+    plain = Map.merge(plain_command(command), truthy(assigns))
 
     plain =
       case step_key do
@@ -233,13 +232,19 @@ defmodule PropertyDamage.Corpus.Engine.Next do
       end
 
     case path do
-      {index, commands} when index > 0 ->
-        Map.put(plain, :path, Enum.map(commands, &plain_command/1))
+      {index, _commands} when index > 0 ->
+        Map.put(plain, :path, Enum.map(step.leaves, &plain_leaf/1))
 
       _plain_path ->
         plain
     end
   end
+
+  defp plain_leaf(%{command: command, assigns: assigns}),
+    do: Map.merge(plain_command(command), truthy(assigns))
+
+  defp truthy(assigns),
+    do: for({key, value} <- assigns, value, into: %{}, do: {key, plain_value(value)})
 
   # A command becomes a map of its fields plus its name; a field the system
   # mints (a placeholder in the plan) becomes `:id`.
