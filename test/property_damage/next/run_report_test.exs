@@ -41,7 +41,7 @@ defmodule PropertyDamage.Next.RunReportTest do
 
     def plain_only(spec), do: spec
 
-    def retries(spec), do: StepSpec.assign(spec, :retry, StreamData.constant(true))
+    def retries(spec), do: StepSpec.merge(spec, assigns: %{retry: StreamData.constant(true)})
   end
 
   defmodule LayeredModel do
@@ -56,7 +56,8 @@ defmodule PropertyDamage.Next.RunReportTest do
     def steps do
       [F.Plain, Rare]
       |> StepSpec.normalize()
-      |> StepSpec.transform([&Layers.misspelled/1, &Layers.plain_only/1])
+      |> StepSpec.rewrite(&Layers.misspelled/1)
+      |> StepSpec.rewrite(&Layers.plain_only/1)
     end
 
     def simulator, do: F.NullSimulator
@@ -113,7 +114,7 @@ defmodule PropertyDamage.Next.RunReportTest do
     alias PropertyDamage.Next.StepSpec
     alias PropertyDamage.Next.Test.Fixtures, as: F
 
-    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.transform(&Layers.retries/1)
+    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.rewrite(&Layers.retries/1)
     def simulator, do: F.NullSimulator
     def command_sequence_projection, do: F.EmptyProjection
   end
@@ -181,7 +182,7 @@ defmodule PropertyDamage.Next.RunReportTest do
   describe "layers" do
     test "a layer that changes no spec does not raise and the run passes" do
       specs = StepSpec.normalize([F.Plain, Rare])
-      transformed = StepSpec.transform(specs, &Layers.misspelled/1)
+      transformed = StepSpec.rewrite(specs, &Layers.misspelled/1)
 
       assert Enum.map(transformed, &%{&1 | history: []}) == specs
       assert {:ok, _report} = run(LayeredModel, OkAdapter)
@@ -206,9 +207,9 @@ defmodule PropertyDamage.Next.RunReportTest do
       assert line_with?(report, [layer_name(:plain_only), "specs changed: 1"])
     end
 
-    test "a layer returning anything but a spec raises ArgumentError at transform" do
+    test "a layer returning anything but a spec or a list raises ArgumentError at rewrite" do
       assert_raise ArgumentError, fn ->
-        StepSpec.transform(StepSpec.normalize([F.Plain]), fn _spec -> :not_a_spec end)
+        StepSpec.rewrite([F.Plain], fn _spec -> :not_a_spec end)
       end
     end
   end

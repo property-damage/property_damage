@@ -17,20 +17,20 @@ defmodule PropertyDamage.Next.SutBoundaryTest do
 
     # Every payment gets its own amount, so an amount names one payment.
     def distinct_amounts(%StepSpec{command: Pay} = spec),
-      do: StepSpec.update_command(spec, &count_up/2)
+      do: StepSpec.merge(spec, fields: &count_up/1)
 
     def distinct_amounts(spec), do: spec
 
-    def count_up(fields, state) do
+    def count_up(%{state: state}) do
       n = 100 + length(state.order)
-      Map.put(fields, :amount, Gen.integer(n..n))
+      %{amount: Gen.integer(n..n)}
     end
 
     # A refund carries, for the ports, the payment it targets and a request id.
     def refund_assigns(%StepSpec{command: Refund} = spec) do
       spec
       |> StepSpec.merge(assigns: fn refund -> %{target: target_of(refund)} end)
-      |> StepSpec.assign(:request, PropertyDamage.mint_per_run(:uuid))
+      |> StepSpec.merge(assigns: %{request: PropertyDamage.mint_per_run(:uuid)})
     end
 
     def refund_assigns(spec), do: spec
@@ -46,7 +46,8 @@ defmodule PropertyDamage.Next.SutBoundaryTest do
 
     def steps do
       (Model.steps() ++ StepSpec.normalize([{Lookup, when: &Layers.any_payment?/1}]))
-      |> StepSpec.transform([&Layers.distinct_amounts/1, &Layers.refund_assigns/1])
+      |> StepSpec.rewrite(&Layers.distinct_amounts/1)
+      |> StepSpec.rewrite(&Layers.refund_assigns/1)
     end
   end
 

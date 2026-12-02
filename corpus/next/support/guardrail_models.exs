@@ -13,7 +13,7 @@ defmodule Corpus.Next.Guardrail.Layers do
 
   @doc "Adds `lose_response` to the steps of `Corpus.Next.Scheme.Refnd`, a module that does not exist."
   def lose_response_misspelled(%StepSpec{command: Corpus.Next.Scheme.Refnd} = spec),
-    do: StepSpec.assign(spec, :lose_response, Gen.boolean())
+    do: StepSpec.merge(spec, assigns: %{lose_response: Gen.boolean()})
 
   def lose_response_misspelled(spec), do: spec
 end
@@ -29,7 +29,7 @@ defmodule Corpus.Next.Guardrail.MisspelledLayerModel do
   alias Corpus.Next.Scheme.{Projection, RefundModel}
   alias PropertyDamage.Next.StepSpec
 
-  def steps, do: RefundModel.steps() |> StepSpec.transform(&Layers.lose_response_misspelled/1)
+  def steps, do: RefundModel.steps() |> StepSpec.rewrite(&Layers.lose_response_misspelled/1)
 
   def command_sequence_projection, do: Projection
   def check_projections, do: [Projection]

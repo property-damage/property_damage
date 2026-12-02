@@ -542,9 +542,10 @@ You can call `rewrite/2` more than once. A function given to a later
 level of its own. PD also calls it once on each spec that already has
 alternatives: a change it makes there applies, since PD draws that spec's
 command before it picks an alternative, and a list it returns there is
-dropped unless the spec has a `parent()` alternative. `StepSpec.merge/2` changes a spec without expanding it:
-it sets `fields:` and `assigns:`. A later function that merges an assign
-into every spec gives every leaf that assign:
+dropped unless the spec has a `parent()` alternative. `StepSpec.merge/2` is
+the one function that sets `fields:` and `assigns:` on a spec, so it changes
+a spec without expanding it. A later function that merges an assign into
+every spec gives every leaf that assign:
 
 <!-- pd-doc-verify: runnable -->
 ```elixir
@@ -900,7 +901,8 @@ These are the limits of steps with alternatives as built:
   the smallest plan of a deep expansion (see "The run budget").
 - **Fields and generators.** `fields:` on a command module that defines
   `generator/1` raises when the model loads; define `generator/2` to
-  receive fields.
+  receive fields and merge them over its own map. Nothing outside a
+  command changes the map its generator returns.
 
 ## See also
 

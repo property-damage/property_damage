@@ -24,7 +24,7 @@ defmodule PropertyDamage.Next.JournalFreshVmTest do
       def steps do
         [Probe]
         |> StepSpec.normalize()
-        |> Enum.map(&StepSpec.assign(&1, :tenant, Gen.integer(1..3)))
+        |> Enum.map(&StepSpec.merge(&1, assigns: %{tenant: Gen.integer(1..3)}))
       end
 
       def simulator, do: NullSimulator

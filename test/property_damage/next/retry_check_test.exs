@@ -102,7 +102,7 @@ defmodule PropertyDamage.Next.RetryCheckTest do
     @moduledoc false
     # The retry is a fault: only the adapter's port sees it.
     def retries(%StepSpec{command: Create} = spec),
-      do: StepSpec.assign(spec, :retry, Gen.boolean())
+      do: StepSpec.merge(spec, assigns: %{retry: Gen.boolean()})
 
     def retries(spec), do: spec
   end
@@ -113,7 +113,7 @@ defmodule PropertyDamage.Next.RetryCheckTest do
 
     alias PropertyDamage.Next.RetryCheckTest.{Create, Layers, Projection, Simulator}
 
-    def steps, do: [Create] |> StepSpec.normalize() |> StepSpec.transform(&Layers.retries/1)
+    def steps, do: [Create] |> StepSpec.normalize() |> StepSpec.rewrite(&Layers.retries/1)
     def command_sequence_projection, do: Projection
     def check_projections, do: [Projection]
     def simulator, do: Simulator

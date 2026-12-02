@@ -529,7 +529,6 @@ defmodule PropertyDamage.Next.Generation do
     {fields, plain} =
       generated
       |> field_map!(module)
-      |> apply_changes(spec.changes, acc.state, module)
       |> check_fields!(module)
 
     fields = mark_computed(fields, plain, computed_fields(spec, written), spec)
@@ -600,13 +599,6 @@ defmodule PropertyDamage.Next.Generation do
     raise ArgumentError,
           "#{inspect(module)}.generator/2 must return a plain map from field name to " <>
             "generator, such as %{amount: integer(1..100)}, got: #{inspect(other)}"
-  end
-
-  defp apply_changes(fields, changes, state, module) do
-    Enum.reduce(changes, fields, fn
-      {:put, field, generator}, acc -> Map.put(acc, field, generator)
-      {:update, fun}, acc -> acc |> fun.(state) |> field_map!(module)
-    end)
   end
 
   defp check_fields!(fields, module) do

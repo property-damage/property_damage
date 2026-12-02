@@ -193,7 +193,7 @@ defmodule PropertyDamage.Next.Test.RefundRun.Layers do
   alias PropertyDamage.Next.{Gen, StepSpec}
 
   @doc "An assign `:tag` on every spec, drawn from 1 to 5, so always set."
-  def tag(spec), do: StepSpec.assign(spec, :tag, Gen.integer(1..5))
+  def tag(spec), do: StepSpec.merge(spec, assigns: %{tag: Gen.integer(1..5)})
 end
 
 defmodule PropertyDamage.Next.Test.RefundRun.PlainModel do
@@ -219,7 +219,7 @@ defmodule PropertyDamage.Next.Test.RefundRun.AssignModel do
   alias PropertyDamage.Next.StepSpec
   alias PropertyDamage.Next.Test.RefundRun.{Layers, PlainModel, State}
 
-  def steps, do: StepSpec.transform(PlainModel.steps(), &Layers.tag/1)
+  def steps, do: StepSpec.rewrite(PlainModel.steps(), &Layers.tag/1)
   def simulator, do: PlainModel.simulator()
   def command_sequence_projection, do: State
 end

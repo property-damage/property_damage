@@ -30,7 +30,7 @@ defmodule Corpus.Next.Scheme.Pay do
 
   defstruct [:amount]
 
-  def generator(_state, _fields), do: %{amount: integer(1..400)}
+  def generator(_state, fields), do: Map.merge(%{amount: integer(1..400)}, fields)
 end
 
 defmodule Corpus.Next.Scheme.Refund do

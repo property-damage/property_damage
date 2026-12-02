@@ -20,9 +20,9 @@ defmodule PropertyDamage.Next.AssignGuardrailsTest do
     @moduledoc false
     alias PropertyDamage.Next.StepSpec
 
-    def retries(spec), do: StepSpec.assign(spec, :retry, StreamData.constant(true))
-    def no_retries(spec), do: StepSpec.assign(spec, :retry, StreamData.constant(false))
-    def delays(spec), do: StepSpec.assign(spec, :delay, StreamData.constant(true))
+    def retries(spec), do: StepSpec.merge(spec, assigns: %{retry: StreamData.constant(true)})
+    def no_retries(spec), do: StepSpec.merge(spec, assigns: %{retry: StreamData.constant(false)})
+    def delays(spec), do: StepSpec.merge(spec, assigns: %{delay: StreamData.constant(true)})
   end
 
   defmodule RetryModel do
@@ -34,7 +34,7 @@ defmodule PropertyDamage.Next.AssignGuardrailsTest do
     alias PropertyDamage.Next.StepSpec
     alias PropertyDamage.Next.Test.Fixtures, as: F
 
-    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.transform(&Layers.retries/1)
+    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.rewrite(&Layers.retries/1)
     def simulator, do: F.NullSimulator
     def command_sequence_projection, do: F.EmptyProjection
   end
@@ -48,7 +48,7 @@ defmodule PropertyDamage.Next.AssignGuardrailsTest do
     alias PropertyDamage.Next.StepSpec
     alias PropertyDamage.Next.Test.Fixtures, as: F
 
-    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.transform(&Layers.no_retries/1)
+    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.rewrite(&Layers.no_retries/1)
     def simulator, do: F.NullSimulator
     def command_sequence_projection, do: F.EmptyProjection
   end
@@ -62,7 +62,7 @@ defmodule PropertyDamage.Next.AssignGuardrailsTest do
     alias PropertyDamage.Next.StepSpec
     alias PropertyDamage.Next.Test.Fixtures, as: F
 
-    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.transform(&Layers.delays/1)
+    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.rewrite(&Layers.delays/1)
     def simulator, do: F.NullSimulator
     def command_sequence_projection, do: F.EmptyProjection
   end

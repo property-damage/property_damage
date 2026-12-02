@@ -1,6 +1,6 @@
 # DR-076: A Step Spec May Hold Alternatives, and `rewrite/2` Is the One Operation That Changes Specs
 
-**Status:** Accepted. Amends DR-070.
+**Status:** Accepted. Amends DR-070. Amended by DR-082: `transform/2` is removed, so `rewrite/2` is the only operation that changes specs and records a function in `history`.
 **Date:** 2026-12-01
 
 ## Context

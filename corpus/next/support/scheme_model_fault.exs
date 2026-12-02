@@ -15,7 +15,7 @@ defmodule Corpus.Next.Scheme.Faults do
 
   @doc "Adds the assign `lose_response` to every refund step."
   def lose_response(%StepSpec{command: Refund} = spec),
-    do: StepSpec.assign(spec, :lose_response, Gen.boolean())
+    do: StepSpec.merge(spec, assigns: %{lose_response: Gen.boolean()})
 
   def lose_response(spec), do: spec
 end
@@ -30,7 +30,7 @@ defmodule Corpus.Next.Scheme.FaultModel do
   alias Corpus.Next.Scheme.{Faults, Projection, RefundModel}
   alias PropertyDamage.Next.StepSpec
 
-  def steps, do: RefundModel.steps() |> StepSpec.transform(&Faults.lose_response/1)
+  def steps, do: RefundModel.steps() |> StepSpec.rewrite(&Faults.lose_response/1)
 
   def command_sequence_projection, do: Projection
   def check_projections, do: [Projection]

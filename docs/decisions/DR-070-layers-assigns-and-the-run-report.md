@@ -1,6 +1,6 @@
 # DR-070: Layers Transform Specs, Faults Are Assigns That Ports Acknowledge, and One Report Holds What a Run Saw
 
-**Status:** Accepted
+**Status:** Accepted. Amended by DR-082: `transform/2`, `assign/3` and the other command-changing functions are removed; `rewrite/2` changes specs and `merge/2` sets fields and assigns.
 **Date:** 2026-11-23
 
 ## Context

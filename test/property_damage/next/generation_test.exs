@@ -12,22 +12,22 @@ defmodule PropertyDamage.Next.GenerationTest do
     alias PropertyDamage.Next.{Gen, StepSpec}
 
     def five(%StepSpec{command: Pay} = spec),
-      do: StepSpec.put_command_field(spec, :amount, Gen.integer(5..5))
+      do: StepSpec.merge(spec, fields: %{amount: Gen.integer(5..5)})
 
     def five(spec), do: spec
 
     def seven(%StepSpec{command: Pay} = spec),
-      do: StepSpec.merge_command_fields(spec, amount: Gen.integer(7..7))
+      do: StepSpec.merge(spec, fields: %{amount: Gen.integer(7..7)})
 
     def seven(spec), do: spec
 
     # Pay amounts count up from 100 with the number of earlier payments.
-    def counting(%StepSpec{command: Pay} = spec), do: StepSpec.update_command(spec, &count_up/2)
+    def counting(%StepSpec{command: Pay} = spec), do: StepSpec.merge(spec, fields: &count_up/1)
     def counting(spec), do: spec
 
-    def count_up(fields, state) do
+    def count_up(%{state: state}) do
       n = 100 + length(state.order)
-      Map.put(fields, :amount, Gen.integer(n..n))
+      %{amount: Gen.integer(n..n)}
     end
 
     def echo_amount(%{amount: amount}), do: Gen.integer(amount..amount)
@@ -36,9 +36,9 @@ defmodule PropertyDamage.Next.GenerationTest do
 
     def with_assigns(%StepSpec{command: Pay} = spec) do
       spec
-      |> StepSpec.assign(:note, Gen.member_of([:quiet]))
+      |> StepSpec.merge(assigns: %{note: Gen.member_of([:quiet])})
       |> StepSpec.merge(assigns: &echo_assign/1)
-      |> StepSpec.assign(:request, PropertyDamage.mint_per_run(:uuid))
+      |> StepSpec.merge(assigns: %{request: PropertyDamage.mint_per_run(:uuid)})
     end
 
     def with_assigns(spec), do: spec
@@ -50,21 +50,23 @@ defmodule PropertyDamage.Next.GenerationTest do
     # to 5, then to 7.
     use PropertyDamage.Next.Test.Scheme.Variants
 
-    def steps, do: StepSpec.transform(Model.steps(), [&Shaping.five/1, &Shaping.seven/1])
+    def steps do
+      Model.steps() |> StepSpec.rewrite(&Shaping.five/1) |> StepSpec.rewrite(&Shaping.seven/1)
+    end
   end
 
   defmodule CountingModel do
     @moduledoc false
     use PropertyDamage.Next.Test.Scheme.Variants
 
-    def steps, do: StepSpec.transform(Model.steps(), &Shaping.counting/1)
+    def steps, do: StepSpec.rewrite(Model.steps(), &Shaping.counting/1)
   end
 
   defmodule AssignsModel do
     @moduledoc false
     use PropertyDamage.Next.Test.Scheme.Variants
 
-    def steps, do: StepSpec.transform(Model.steps(), &Shaping.with_assigns/1)
+    def steps, do: StepSpec.rewrite(Model.steps(), &Shaping.with_assigns/1)
   end
 
   defmodule MergedFieldsModel do
@@ -361,13 +363,13 @@ defmodule PropertyDamage.Next.GenerationTest do
   end
 
   describe "spec changes at the draw" do
-    test "recorded changes apply in layer order" do
+    test "fields of a later function win over those of an earlier one" do
       for plan <- plans(ShapedModel, 1..5, 10), %Step{command: %Pay{} = pay} <- plan.steps do
         assert pay.amount == 7
       end
     end
 
-    test "update_command/2 receives the field map and the predicted state" do
+    test "a fields: function reads the predicted state, and the generator merges what it returns" do
       plan = Next.plan(CountingModel, 3, max_steps: 12)
       amounts = for %Step{command: %Pay{amount: amount}} <- plan.steps, do: amount
 
