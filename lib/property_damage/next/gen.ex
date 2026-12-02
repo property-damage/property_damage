@@ -27,7 +27,7 @@ defmodule PropertyDamage.Next.Gen do
   @typedoc "The kind of draw: an integer, a member of a list, or a StreamData generator."
   @type kind :: :integer | :member | :delegated
 
-  @type t :: %__MODULE__{kind: kind(), domain: Range.t() | list() | StreamData.t()}
+  @type t :: %__MODULE__{kind: kind(), domain: Range.t() | list() | StreamData.t(term())}
 
   # StreamData's public functions that build no generator.
   @not_generators [check_all: 3, __call__: 3, __reduce__: 3, __struct__: 0, __struct__: 1]
@@ -95,8 +95,8 @@ defmodule PropertyDamage.Next.Gen do
   is returned unchanged. An atom stays an atom and a tuple has each of its
   elements converted, since StreamData takes both as generators.
   """
-  @spec to_stream_data(t() | StreamData.t() | atom() | tuple()) ::
-          StreamData.t() | atom() | tuple()
+  @spec to_stream_data(t() | StreamData.t(term()) | atom() | tuple()) ::
+          StreamData.t(term()) | atom() | tuple()
   def to_stream_data(%__MODULE__{kind: :integer, domain: range}), do: StreamData.integer(range)
   def to_stream_data(%__MODULE__{kind: :member, domain: list}), do: StreamData.member_of(list)
   def to_stream_data(%__MODULE__{kind: :delegated, domain: generator}), do: generator
