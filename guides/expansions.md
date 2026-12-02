@@ -454,6 +454,15 @@ assign that no call acknowledged fails with
 `{:unacknowledged_assigns, rows}`, so an adapter cannot silently ignore
 an assign the model draws.
 
+The call is `Runtime.ack(runtime, key)`. `runtime` is the handle the
+adapter's `setup/2` receives as its second argument, so the adapter keeps
+it in the context `setup/2` returns, where `execute/3` can reach it.
+
+An assign whose value is `nil` or `false` counts as not set. The adapter
+must not acknowledge it: `ack/2` raises
+`PropertyDamage.Next.AcknowledgedUnsetAssignError` for a key that is
+absent, `nil` or `false`.
+
 An adapter that never acts on an assign lists its key in the
 `:ignored_assigns` option of `PropertyDamage.Next.run/1`. PD refuses a
 listed key that no spec sets, which catches a typo, but it reads only the
@@ -480,6 +489,13 @@ bare function once more on each entry it returned, so keep side effects
 out of it. A recursive split needs
 a `when:` that stops it: PD raises during generation when a leaf would sit
 more than 32 levels below its step.
+
+`recurse(fun)` applies `fun` to every entry it returned, whatever the
+entry's command. In a model whose sequences hold entries of other
+commands, `fun` needs a clause for each command it can meet. A clause
+that returns its spec unchanged leaves that spec or entry as it is. If
+no clause matches, generation raises `FunctionClauseError`. In a level
+that expands an entry, `parent` is that entry's drawn command.
 
 <!-- pd-doc-verify: runnable -->
 ```elixir
@@ -558,8 +574,36 @@ for step <- plan.steps, leaf <- step.leaves do
 end
 ```
 
-The adapter must then acknowledge `:retry` whenever a leaf carries it
-(see "Assigns").
+The adapter must then acknowledge `:retry` when a leaf's `:retry` is
+true (see "Assigns"). The next adapter keeps the runtime in its context
+and acknowledges `:retry` only then:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.RetryAdapter do
+  # Acknowledges `:retry` on a leaf that sets it to true.
+  @behaviour PropertyDamage.Next.Adapter
+
+  alias PropertyDamage.Next.Runtime
+
+  @impl true
+  def setup(config, runtime) do
+    with {:ok, wallet} <- Wallet.Adapter.setup(config, runtime), do: {:ok, {runtime, wallet}}
+  end
+
+  @impl true
+  def execute(command, assigns, {runtime, wallet}) do
+    if assigns[:retry], do: Runtime.ack(runtime, :retry)
+    Wallet.Adapter.execute(command, assigns, wallet)
+  end
+
+  @impl true
+  def teardown({_runtime, wallet}), do: Wallet.Adapter.teardown(wallet)
+end
+
+{:ok, _report} =
+  PropertyDamage.Next.run(model: Wallet.RetryModel, adapter: Wallet.RetryAdapter, seed: 1)
+```
 
 ## What generation does with alternatives
 
@@ -778,16 +822,25 @@ With a budget of 1,000, the shrink ends on its own, and `shrink_ended` is
 
 ## Two lanes
 
-With `lanes: 2`, a plan has a prefix of `:max_steps` steps, then two lanes
-of `:lane_steps` steps each (default 3). The prefix runs first. Then the
+`lanes:` is 1 (the default) or 2. With `lanes: 2`, a plan has a prefix
+of `:max_steps` steps, then two lanes of `:lane_steps` steps each
+(default 3). The prefix runs first. Then the
 two lanes run interleaved on a schedule that PD draws into the plan.
 
 Every leaf of a lane step is a point of that schedule. The other lane may
 run between two leaves of one step. Inside one leaf, your adapter may
 also return `{:yield, continuation}` to mark a place where the other lane
 may run; PD calls `continuation` later to finish the leaf. Each leaf may
-yield at most `:yields` times (default 1). See
+yield at most `:yields` times (default 1). In the prefix, and in a plan
+with one lane, PD calls the continuation right away. See
 `PropertyDamage.Next.Adapter` for the rules of a yield.
+
+Both lanes run against the one context that the adapter's `setup/2`
+returned for the plan.
+
+A prefix step keeps the key `{0, slot}`. A lane step has the key
+`{1, slot}` or `{2, slot}`. A printed failure lists the prefix steps,
+then lane 1's, then lane 2's.
 
 <!-- pd-doc-verify: runnable -->
 ```elixir
@@ -801,6 +854,9 @@ yield at most `:yields` times (default 1). See
   )
 
 IO.puts("#{report.plans} plans passed in two lanes")
+
+plan = PropertyDamage.Next.plan(Wallet.Model, 1, max_steps: 2, lanes: 2)
+[{0, _}, {0, _}, {1, _}, {1, _}, {1, _}, {2, _}, {2, _}, {2, _}] = Enum.map(plan.steps, & &1.key)
 ```
 
 PD predicts each lane as if the other lane did not run, from the state
