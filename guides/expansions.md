@@ -454,6 +454,14 @@ assign that no call acknowledged fails with
 `{:unacknowledged_assigns, rows}`, so an adapter cannot silently ignore
 an assign the model draws.
 
+An adapter that never acts on an assign lists its key in the
+`:ignored_assigns` option of `PropertyDamage.Next.run/1`. PD refuses a
+listed key that no spec sets, which catches a typo, but it reads only the
+keys of `assigns:` maps. It cannot see the keys an `assigns:` function
+returns, because the function runs only when PD draws a step. While any
+spec of the model holds such a function, PD accepts every listed key, so
+a misspelled key is not refused.
+
 ### `once/1`, `recurse/1` and later functions
 
 The function you give `rewrite/2` may return entries of the same command

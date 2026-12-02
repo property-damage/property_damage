@@ -272,7 +272,10 @@ defmodule PropertyDamage.Next do
     * `:ignored_assigns` - the assign keys the target's adapter never acts
       on (default `[]`). `:adapter`, `:config` and `:ignored_assigns`
       describe the run's one target. A key that no spec of the model sets
-      raises `ArgumentError` before the first plan; an adapter that
+      raises `ArgumentError` before the first plan. The check reads the keys
+      of `assigns:` maps only: it cannot see the keys an `assigns:` function
+      returns, since the function runs at a draw, so while any spec of the
+      model holds such a function it refuses no key. An adapter that
       acknowledges an ignored key raises
       `PropertyDamage.Next.AcknowledgedIgnoredAssignError` (see
       `PropertyDamage.Next.Runtime.ack/2`)
