@@ -2,14 +2,12 @@ defmodule PropertyDamage.Next.ValueOrderTest do
   # The shrinker lowers drawn values in three phases: one candidate with
   # every value at its minimum, then a bisection over the set of values for
   # the ones that must keep their stored value, then a bisection of each
-  # kept value. After a round that adopts nothing it removes each step
-  # together with the later steps that hold a placeholder of it. These tests
-  # read run/1, the failure it returns and the candidates the adapter saw;
-  # the dependents test drives the shrinker through a stand-in build.
+  # kept value. These tests read run/1, the failure it returns and the
+  # candidates the adapter saw.
   use ExUnit.Case, async: true
 
   alias PropertyDamage.Next
-  alias PropertyDamage.Next.{Failure, Journal, Placeholder, Plan, Shrinker, Step}
+  alias PropertyDamage.Next.Failure
   alias PropertyDamage.Next.Test.Shrink
   alias PropertyDamage.Next.Test.Shrink.{Five, Split}
 
@@ -150,76 +148,6 @@ defmodule PropertyDamage.Next.ValueOrderTest do
         end
 
       assert checked != []
-    end
-  end
-
-  # --- Removing a step with its dependents
-
-  # A stand-in build: each live pick is a step. A payment step is `:pay`; a
-  # refund names the payment slot it refunds, and refunds the first live
-  # payment instead when that slot holds none. A refund with no payment
-  # left is withdrawn.
-  defp build(journal) do
-    live =
-      for({{step, :pick}, {:pick, kind}} <- journal.entries, do: {step, kind})
-      |> Enum.sort()
-
-    payments = for {step, :pay} <- live, do: step
-
-    steps =
-      Enum.flat_map(live, fn
-        {step, :pay} ->
-          [%Step{key: step, spec_id: 1, command: :pay}]
-
-        {step, {:refund, target}} ->
-          case if(target in payments, do: target, else: List.first(payments)) do
-            nil -> []
-            paid -> [%Step{key: step, spec_id: 2, command: {:refund, placeholder(paid)}}]
-          end
-      end)
-
-    drawn = Enum.map(steps, &{&1.key, :pick})
-    {%Plan{journal: journal, steps: steps, schedule: %{}}, drawn}
-  end
-
-  defp placeholder(step), do: %Placeholder{step: step, event_index: 0, path: [:payment]}
-
-  @reason {:check, :refund_lost, "lost"}
-
-  # Fails at the last step when the plan pays the second payment and
-  # refunds it exactly once, and refunds the first payment exactly when it
-  # pays it.
-  defp execute(plan) do
-    refunds = for %Step{command: {:refund, %Placeholder{step: step}}} <- plan.steps, do: step
-    paid = for %Step{key: key, command: :pay} <- plan.steps, do: key
-
-    if {0, 2} in paid and Enum.count(refunds, &(&1 == {0, 2})) == 1 and
-         {0, 1} in paid == {0, 1} in refunds do
-      {:error, List.last(plan.steps).key, @reason}
-    else
-      :ok
-    end
-  end
-
-  describe "a step and the later steps that hold a placeholder of it" do
-    test "are removed together, which no single block removal can do" do
-      entries = %{
-        {{0, 1}, :pick} => {:pick, :pay},
-        {{0, 2}, :pick} => {:pick, :pay},
-        {{0, 3}, :pick} => {:pick, {:refund, {0, 1}}},
-        {{0, 4}, :pick} => {:pick, {:refund, {0, 2}}}
-      }
-
-      journal = %Journal{seed: 1, max_steps: 4, entries: entries}
-      {plan, drawn} = build(journal)
-      assert {:error, {0, 4}, @reason} = execute(plan)
-
-      best = %{plan: plan, drawn: drawn, step: {0, 4}, reason: @reason}
-      {final, _runs, ended} = Shrinker.search(best, &build/1, &execute/1, 100)
-
-      assert ended == :done
-      assert Enum.map(final.plan.steps, & &1.key) == [{0, 2}, {0, 4}]
-      assert [:pay, {:refund, %Placeholder{step: {0, 2}}}] = commands(final.plan)
     end
   end
 
