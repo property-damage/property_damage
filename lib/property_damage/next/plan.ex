@@ -31,10 +31,10 @@ defmodule PropertyDamage.Next.Plan do
   `(s - 1) * (yields + 1) + (j - 1)`. Such an integer `v` names the same
   place as the pair `{div(v, yields + 1), rem(v, yields + 1)}`.
 
-  `kept` lists the sites where a `from/2` function or a dependent assign
-  returned a StreamData generator that PD's engine drew without being able
-  to fit it, each as `%{site: :field | :assign, command: module, key: atom,
-  spec: id | nil}`, in the order first drawn (see
+  `kept` lists the sites where a `from/2` function, a `fields:` function or
+  a dependent assign returned a StreamData generator that PD's engine drew
+  without being able to fit it, each as `%{site: :field | :fields | :assign,
+  command: module, key: atom, spec: id | nil}`, in the order first drawn (see
   `PropertyDamage.Next.Engine`).
 
   `eligible` lists the ids of the specs whose `when:` held at some slot the

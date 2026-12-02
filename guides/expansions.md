@@ -368,6 +368,12 @@ and `shared`. Every key must be a field of the command's struct.
 Otherwise PD raises `ArgumentError`: for a map when the model loads, for
 a function when PD draws the entry.
 
+A function can read other draws, so PD treats a StreamData generator it
+returns as it treats one that a `from/2` function returns: PD's engine
+draws it, warns about it once and lists it in the plan's `kept`, or
+raises with `dependent_stream_data: :raise`. Return one of PD's
+descriptions, `integer/1`, `member_of/1` or `boolean/0`, to avoid both.
+
 The next model lets a top-up run as itself followed by a confirmation of
 the balance. It names the
 first entry with `as:` and reads its predicted event in a later entry
@@ -461,7 +467,9 @@ wrapping the function:
   at a time. A half of a split top-up may split again, and so on.
 
 A bare function that would expand an entry it returned raises when the
-model loads, and the message names both wrappers. A recursive split needs
+model loads, and the message names both wrappers. To find out, PD calls a
+bare function once more on each entry it returned, so keep side effects
+out of it. A recursive split needs
 a `when:` that stops it: PD raises during generation when a leaf would sit
 more than 32 levels below its step.
 
@@ -507,7 +515,10 @@ end
 
 You can call `rewrite/2` more than once. A function given to a later
 `rewrite/2` applies to every leaf that earlier functions produced, as a
-level of its own. `StepSpec.merge/2` changes a spec without expanding it:
+level of its own. PD also calls it once on each spec that already has
+alternatives: a change it makes there applies, since PD draws that spec's
+command before it picks an alternative, and a list it returns there is
+dropped unless the spec has a `parent()` alternative. `StepSpec.merge/2` changes a spec without expanding it:
 it sets `fields:` and `assigns:`. A later function that merges an assign
 into every spec gives every leaf that assign:
 

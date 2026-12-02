@@ -1,8 +1,9 @@
 defmodule PropertyDamage.Next.Engine.Dependent do
   @moduledoc """
-  A generator that a `from/2` function or a dependent assign (a key that
-  an `assigns:` function of `PropertyDamage.Next.StepSpec` returned)
-  returned and that is not a PD description: a plain StreamData generator or a delegated one.
+  A generator that a `from/2` function, a `fields:` function or a dependent
+  assign (a key that an `assigns:` function of `PropertyDamage.Next.StepSpec`
+  returned) returned and that is not a PD description: a plain StreamData
+  generator or a delegated one.
 
   Generation hands it to the engine instead of the bare generator, so the
   engine knows the value depends on another value of the step. `site`
@@ -10,6 +11,10 @@ defmodule PropertyDamage.Next.Engine.Dependent do
 
     * `%{site: :field, command: module, key: field, spec: nil}` for a
       `from/2` field;
+    * `%{site: :fields, command: module, key: field, spec: id}` for a
+      field whose generator a `fields:` function of the spec with that id
+      returned, `id` being `nil` for an entry of a sequence, when the
+      command's generator map holds that generator for the field;
     * `%{site: :assign, command: module, key: assign, spec: id}` for a
       dependent assign of the spec with that id.
 
@@ -23,7 +28,7 @@ defmodule PropertyDamage.Next.Engine.Dependent do
 
   @typedoc "Where a dependent generator was returned."
   @type site :: %{
-          site: :field | :assign,
+          site: :field | :fields | :assign,
           command: module(),
           key: atom(),
           spec: pos_integer() | nil

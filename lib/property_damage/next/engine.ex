@@ -24,8 +24,9 @@ defmodule PropertyDamage.Next.Engine do
 
   ## Dependent generators
 
-  When a `from/2` function or a dependent assign (a key that an `assigns:`
-  function of `PropertyDamage.Next.StepSpec` returns) returns a generator
+  When a `from/2` function, a `fields:` function or a dependent assign (a
+  key that an `assigns:` function of `PropertyDamage.Next.StepSpec`
+  returns) returns a generator
   that is not a PD description (a plain or delegated StreamData generator),
   generation passes it wrapped in `PropertyDamage.Next.Engine.Dependent`,
   so an engine knows the value depends on another value of the step and
