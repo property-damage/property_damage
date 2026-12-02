@@ -18,7 +18,10 @@ defmodule PropertyDamage.Next.Journal do
   description. It does not cover functions or values, so an edit inside a
   `when:` function, a `fields:` function or an assigns function, or a new
   value in a `fields:` map, goes unnoticed, and so do the keys an assigns
-  function returns. A journal
+  function returns. A `recurse/1` function returns its first level when
+  the model loads, and the fingerprint covers that level; the levels it
+  returns during generation are not covered, so a change that shows only
+  below the first level goes unnoticed. A journal
   whose fingerprint does not match the model is refused with
   `PropertyDamage.Next.ModelChangedError`: PD never guesses which spec a
   stored pick meant.

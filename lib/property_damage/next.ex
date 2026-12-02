@@ -139,9 +139,10 @@ defmodule PropertyDamage.Next do
     * `:engine` - the module that draws each value (default
       `PropertyDamage.Next.Engine.Native`)
     * `:dependent_stream_data` - `:warn` (default) or `:raise`: what to do
-      when a `from/2` function or a dependent assign returns a StreamData
-      generator the engine cannot fit. `:warn` draws it, logs one warning
-      per site and lists the site in the plan's `kept`; `:raise` raises
+      when a `from/2` function, a `fields:` function or a dependent assign
+      returns a StreamData generator the engine cannot fit. `:warn` draws
+      it, logs one warning per site and lists the site in the plan's
+      `kept`; `:raise` raises
       `PropertyDamage.Next.DependentStreamDataError` at its first draw. See
       `PropertyDamage.Next.Engine`.
 
