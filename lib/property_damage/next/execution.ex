@@ -302,32 +302,33 @@ defmodule PropertyDamage.Next.Execution do
   end
 
   # The first point of a leaf of step `step`, or of a step without leaves:
-  # its command and assigns made concrete, its scope built, and `execute/3`
-  # called within it.
+  # its command and assigns made concrete, the running step built, and
+  # `execute/3` called with it running.
   defp start(%{key: key, command: command, assigns: assigns}, step, run) do
     point(step, fn ->
       command = concrete(command, key, [:command], run)
       assigns = concrete(assigns, key, [:assigns], run)
-      scope = scope(run, command, assigns)
+      running = running(run, command, assigns)
 
       open = %{
         key: key,
         step: step,
         command: command,
-        scope: scope,
+        running: running,
         point: 1,
         continuation: nil
       }
 
-      answer = Runtime.with_step(scope, fn -> call(run, command, assigns) end)
+      answer = Runtime.with_step(running, fn -> call(run, command, assigns) end)
       {open, answer}
     end)
   end
 
-  # A later point: the open leaf's continuation, called within its scope.
-  defp continue(%{step: step, scope: scope, continuation: continuation} = open, run) do
+  # A later point: the open leaf's continuation, called with its running
+  # step.
+  defp continue(%{step: step, running: running, continuation: continuation} = open, run) do
     point(step, fn ->
-      answer = Runtime.with_step(scope, fn -> answer(run.adapter, continuation.()) end)
+      answer = Runtime.with_step(running, fn -> answer(run.adapter, continuation.()) end)
       {open, answer}
     end)
   end
@@ -456,7 +457,7 @@ defmodule PropertyDamage.Next.Execution do
 
   # The running step as `Runtime.ack/2` sees it, with the step's set
   # assigns counted: an assign is set when its drawn value is truthy.
-  defp scope(run, command, assigns) do
+  defp running(run, command, assigns) do
     module = command.__struct__
     set = for {key, value} <- assigns, value, do: key
 

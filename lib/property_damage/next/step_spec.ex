@@ -3,8 +3,8 @@ defmodule PropertyDamage.Next.StepSpec do
   How PD draws one kind of step: what a model writes.
 
   A spec holds a command module (an atom; PD builds a struct of it only at
-  a draw), a weight, an optional `when:` predicate on the predicted state,
-  the fields the module's `generator/2` receives (`fields`), and the assigns
+  a draw), a weight, an optional `when:` predicate, the fields the module's
+  `generator/2` receives (`fields`), and the assigns
   for the ports. PD sets `id` to the spec's position in the model's list,
   counted from 1, when it loads the model; a model never writes an id.
 
@@ -23,6 +23,17 @@ defmodule PropertyDamage.Next.StepSpec do
 
   In a step's keyword list PD reads `weight:`, `when:`, `fields:` and
   `assigns:`. Any other key raises, naming the key and the place.
+
+  ## One argument: the scope
+
+  Every function a model gives to `when:`, `fields:` or `shared:`, at a
+  step, at an alternative or at an entry, receives one
+  `PropertyDamage.Next.Scope`. A spec travels between these places, so one
+  function written once works at each of them. Here `Refund.possible?/1`
+  reads it by pattern: `def possible?(%{state: state}), do: ...`. See
+  `PropertyDamage.Next.Scope` for what each field holds at each place. A
+  function of any other arity raises `ArgumentError` when the spec is built,
+  naming the key and the place.
 
   ## Changing specs
 
@@ -51,26 +62,53 @@ defmodule PropertyDamage.Next.StepSpec do
     * any of these in a tuple `{alternative, keyword}`.
 
   The keyword list of a sequence or of a spec takes `weight:` (default 1),
-  `when:` (a function of one argument, PD's map) and `shared:` (a map or a
-  function of PD's map). That of `parent()` takes `weight:` only. The given
+  `when:` (a function of the scope) and `shared:` (a map or a function of
+  the scope). That of `parent()` takes `weight:` only. The given
   spec raises, as an alternative and as an entry: write `parent()` for it.
   Only the spec the function received is the given one: a spec the function
   builds is a new draw, even when it equals the given one field for field.
   The received spec stays the given one as long as the function returns it
   unchanged, a copy passed through another process included.
 
-  An entry is a command module, `{Module, keyword}` with `fields:`, `as:` and
-  `assigns:`, a spec other than the given one, or `parent()`. An entry made
-  with `parent()` carries the command of the given spec and has
-  `parent_entry: true`. `as:` names an entry so that a later entry's
-  `fields:` function can read it. `weight:` and `when:` on an entry, and
-  `as:` on a step, raise.
+  An entry is a command module, `{Module, keyword}` with `fields:`, `as:`,
+  `assigns:` and `when:`, a spec other than the given one, or `parent()`.
+  An entry made with `parent()` carries the command of the given spec and
+  has `parent_entry: true`. `weight:` on an entry, and `as:` on a step,
+  raise.
+
+  `as:` names an entry so that a later entry of the same sequence can read
+  what it was predicted to produce, through the scope's `predicted` field.
+  A name is any term, such as `{:refund, i}` built in a loop, a string or
+  an integer; `nil` is no name. Two entries of one sequence with equal
+  names raise `ArgumentError`, and so does a name that holds a function, a
+  pid, a reference or a port at any depth, since it would not be the same
+  on every run. One name may appear in two sequences. Entries that a
+  `recurse/1` function creates during generation are checked when it
+  creates them.
+
+  `when:` on an entry is a gate. PD calls it with the entry's scope before
+  it draws the entry, and before its pick if the entry has alternatives of
+  its own, once per draw. A result of `false` or `nil` withholds the entry:
+  it is not sent, predicts nothing and draws nothing, so the journal holds
+  no key under its node, and a later entry's `predicted` has no key for its
+  name. The entries after it keep their positions and keys. A gate reads
+  predictions, typically with `PropertyDamage.Next.Command.event?/3`; a
+  value the system under test makes is a placeholder at that point, so a
+  gate may not test it.
+
+      [
+        {Authorize, as: :auth},
+        {Capture,
+         when: fn scope -> Command.event?(scope, :auth, Authorized) end,
+         fields: fn scope -> %{amount: Command.event(scope, :auth, Authorized).amount} end}
+      ]
+
+  A spec given as an entry keeps its `when:`, which is then the entry's
+  gate. A `parent()` entry has no gate.
 
   `fields:` is a map from field name to value or generator, or a function
-  of PD's map `%{state:, parent:, shared:}` that returns such a map. A
-  function of two arguments also receives a map from the name of each
-  earlier entry of its sequence that carries `as:` to the events predicted
-  for that entry; `PropertyDamage.Next.Command.event/2` reads one. PD hands
+  of the scope that returns such a map; `PropertyDamage.Next.Command.event/3`
+  reads an earlier named entry's predicted event from the scope. PD hands
   the map to the command's `generator/2` exactly as written, so `amount:
   50` arrives as the integer 50, and the generator merges it over its own
   (see `PropertyDamage.Next.Command`). Each key must be a field of the
@@ -83,13 +121,6 @@ defmodule PropertyDamage.Next.StepSpec do
   `PropertyDamage.Next.plan/3`).
   `assigns:` is a map from key to generator, or a function of the drawn
   command that returns such a map.
-
-  In PD's map, `state` is the predicted state at that moment, after the
-  earlier leaves of the step; `parent` is the drawn command of the node
-  whose alternative holds the entry, and `nil` for a step of `steps/0`;
-  `shared` holds the values of the entry's own sequence, `%{}` when it has
-  none. An alternative's `when:` and a `shared:` function get the map
-  without `shared`.
 
   `merge/2` sets `fields:` and `assigns:` on a spec. `weight:`, `when:` and
   `as:` raise there.
@@ -130,7 +161,7 @@ defmodule PropertyDamage.Next.StepSpec do
   `{node, :path, name}`, in name order; a plain value is used as it is.
   Then each entry runs in order: the entry at position `p`, counted from 0,
   has the key `{node, p}` and is a node of its own, drawn and expanded the
-  same way, depth first. A `parent()` entry sends the drawn command of its
+  same way, depth first, unless its `when:` withholds it. A `parent()` entry sends the drawn command of its
   node and draws nothing of its own. A node that picks `parent()`, and an
   entry with no alternatives, is a leaf: a command PD sends, which the
   simulator predicts in turn, so a later entry is drawn from the state
@@ -146,7 +177,7 @@ defmodule PropertyDamage.Next.StepSpec do
   leaf as its own call of the adapter's `execute/3`, in order.
   """
 
-  alias PropertyDamage.Next.{Command, GeneratorCheck}
+  alias PropertyDamage.Next.{Command, GeneratorCheck, Scope}
 
   @enforce_keys [:command]
   defstruct [
@@ -176,9 +207,9 @@ defmodule PropertyDamage.Next.StepSpec do
     `entries` is `:parent` for the alternative that runs the drawn command as
     it is, and otherwise a list of `%PropertyDamage.Next.StepSpec{}`, one per
     entry. PD picks among the alternatives of a step by `weight`. `when` is
-    `nil` or a function of PD's map that says whether the alternative is
-    offered. `shared` is `nil`, a map or a function of PD's map: the values
-    every entry of the sequence sees.
+    `nil` or a function of one `PropertyDamage.Next.Scope` that says
+    whether the alternative is offered. `shared` is `nil`, a map or a
+    function of the scope: the values every entry of the sequence sees.
     """
 
     defstruct entries: :parent, weight: 1, when: nil, shared: nil
@@ -186,8 +217,8 @@ defmodule PropertyDamage.Next.StepSpec do
     @type t :: %__MODULE__{
             entries: :parent | [PropertyDamage.Next.StepSpec.t()],
             weight: pos_integer(),
-            when: (map() -> as_boolean(term())) | nil,
-            shared: map() | (map() -> map()) | nil
+            when: (PropertyDamage.Next.Scope.t() -> as_boolean(term())) | nil,
+            shared: map() | (PropertyDamage.Next.Scope.t() -> map()) | nil
           }
   end
 
@@ -232,12 +263,12 @@ defmodule PropertyDamage.Next.StepSpec do
           command: module(),
           id: pos_integer() | nil,
           weight: pos_integer(),
-          when: (term() -> as_boolean(term())) | nil,
+          when: (Scope.t() -> as_boolean(term())) | nil,
           assigns: %{atom() => term()},
           assign_funs: [(struct() -> map())],
           history: [{function(), :changed | :unchanged}],
-          fields: map() | function() | nil,
-          as: atom() | nil,
+          fields: map() | (Scope.t() -> map()) | nil,
+          as: term(),
           alternatives: [Alternative.t()],
           parent_entry: boolean(),
           pending: [{function(), :once | :recurse | :bare, :expand | :created | :self}],
@@ -245,7 +276,7 @@ defmodule PropertyDamage.Next.StepSpec do
         }
 
   @step_keys [:weight, :when, :fields, :assigns]
-  @entry_keys [:fields, :as, :assigns]
+  @entry_keys [:fields, :as, :assigns, :when]
   @alternative_keys [:weight, :when, :shared]
   @parent_keys [:weight]
   @merge_keys [:fields, :assigns]
@@ -255,7 +286,9 @@ defmodule PropertyDamage.Next.StepSpec do
 
   `entries` is a list of members: `Module` is `{Module, []}`. In
   `{Module, keyword}` the keyword list holds PD's own keys, checked
-  strictly: `weight`, `when`, `fields` and `assigns`. A `%StepSpec{}` is
+  strictly: `weight`, `when`, `fields` and `assigns`. `when:` and a
+  `fields:` function each receive one `PropertyDamage.Next.Scope`. A
+  `%StepSpec{}` is
   taken as it is. The specs have no `id` yet; PD sets it when it loads the
   model (see `PropertyDamage.Next.Model`).
 
@@ -263,8 +296,9 @@ defmodule PropertyDamage.Next.StepSpec do
   `PropertyDamage.Next.Command`, for a key outside the four above, for a
   weight that is not a positive integer, for a `when:` that is neither
   `nil` nor a function of one argument, for `fields:` or `assigns:` of the
-  wrong shape (see `merge/2`), and for any other member, a list of commands
-  and `parent/0` included.
+  wrong shape (see `merge/2`), a `fields:` function of any arity but one
+  included, and for any other member, a list of commands and `parent/0`
+  included. Each message names the key and the place.
   """
   @spec normalize([member()]) :: [t()]
   def normalize(entries) when is_list(entries), do: Enum.map(entries, &new/1)
@@ -294,10 +328,10 @@ defmodule PropertyDamage.Next.StepSpec do
     %__MODULE__{
       command: command_module!(module),
       weight: weight!(Keyword.get(keyword, :weight, 1), "a step's"),
-      when: when!(Keyword.get(keyword, :when)),
+      when: when!(Keyword.get(keyword, :when), place),
       as: as!(Keyword.get(keyword, :as))
     }
-    |> put_fields(keyword[:fields])
+    |> put_fields(keyword[:fields], place)
     |> put_assigns(keyword[:assigns])
   end
 
@@ -308,8 +342,9 @@ defmodule PropertyDamage.Next.StepSpec do
 
   This is the one function that sets fields and assigns on a spec.
   `keyword` takes `fields:` and `assigns:`. `fields:` is a map from field
-  name to value or generator, or a function of PD's map, or of PD's map and
-  the earlier named entries. PD hands it to the command's `generator/2`,
+  name to value or generator, or a function of one argument, the
+  `PropertyDamage.Next.Scope` of the place where the spec is drawn. PD
+  hands it to the command's `generator/2`,
   which merges it over its own map. A map merges into a map the spec already
   has; any other value replaces the earlier one. A key that is not a field of
   the command's struct raises, and so does `fields:` on a command module that
@@ -320,40 +355,41 @@ defmodule PropertyDamage.Next.StepSpec do
 
   Raises `ArgumentError` for any other key (`weight:`, `when:` and `as:`
   included), naming `merge/2`; for a `fields:` or `assigns:` value of
-  another shape; for an assign value that is not a generator; for a
+  another shape, a `fields:` function of any arity but one included,
+  naming `merge/2`; for an assign value that is not a generator; for a
   `fields:` key that is not a field of the command's struct; and for
   `fields:` on a command module that defines `generator/1`.
   """
   @spec merge(t(), keyword()) :: t()
   def merge(%__MODULE__{} = spec, keyword) do
     keyword = keys!(keyword, @merge_keys, "StepSpec.merge/2")
-    spec |> put_fields(keyword[:fields]) |> put_assigns(keyword[:assigns])
+    spec |> put_fields(keyword[:fields], "StepSpec.merge/2") |> put_assigns(keyword[:assigns])
   end
 
-  defp put_fields(spec, nil), do: spec
+  defp put_fields(spec, nil, _place), do: spec
 
-  defp put_fields(%__MODULE__{command: module} = spec, value) do
+  defp put_fields(%__MODULE__{command: module} = spec, value, place) do
     if Code.ensure_loaded?(module) and function_exported?(module, :generator, 1) do
       raise ArgumentError,
             "#{inspect(module)} defines generator/1, which takes no fields, so fields: " <>
               "cannot be set on it; define generator/2 to receive them"
     end
 
-    %{spec | fields: combine_fields(spec.fields, fields!(value, module))}
+    %{spec | fields: combine_fields(spec.fields, fields!(value, module, place))}
   end
 
   defp combine_fields(%{} = earlier, %{} = later), do: Map.merge(earlier, later)
   defp combine_fields(_earlier, later), do: later
 
-  defp fields!(value, module) when is_map(value) and not is_struct(value),
+  defp fields!(value, module, _place) when is_map(value) and not is_struct(value),
     do: field_keys!(value, module)
 
-  defp fields!(value, _module) when is_function(value, 1) or is_function(value, 2), do: value
+  defp fields!(value, _module, _place) when is_function(value, 1), do: value
 
-  defp fields!(other, _module) do
+  defp fields!(other, _module, place) do
     raise ArgumentError,
-          "fields: is a map from field name to value or generator, or a function of one " <>
-            "or two arguments, got: #{inspect(other)}"
+          "the fields: of #{place} is a map from field name to value or generator, or a " <>
+            "function of one argument, a PropertyDamage.Next.Scope, got: #{inspect(other)}"
   end
 
   @doc false
@@ -409,7 +445,8 @@ defmodule PropertyDamage.Next.StepSpec do
 
   defp shared!(other) do
     raise ArgumentError,
-          "shared: is a map or a function of PD's map, got: #{inspect(other)}"
+          "an alternative's shared: is a map or a function of one argument, a " <>
+            "PropertyDamage.Next.Scope, got: #{inspect(other)}"
   end
 
   defp alternative_when!(nil), do: nil
@@ -417,14 +454,52 @@ defmodule PropertyDamage.Next.StepSpec do
 
   defp alternative_when!(other) do
     raise ArgumentError,
-          "an alternative's when: is a function of one argument, PD's map, got: #{inspect(other)}"
+          "an alternative's when: is a function of one argument, a PropertyDamage.Next.Scope, " <>
+            "got: #{inspect(other)}"
   end
 
+  # A name is any term that prints the same on every run, since a later
+  # entry reads the earlier one by it and the fingerprint covers it.
   defp as!(nil), do: nil
-  defp as!(name) when is_atom(name) and name not in [true, false], do: name
 
-  defp as!(other),
-    do: raise(ArgumentError, "as: names an entry with an atom, got: #{inspect(other)}")
+  defp as!(name) do
+    if stable?(name) do
+      name
+    else
+      raise ArgumentError,
+            "as: names an entry with a term that holds no function, pid, reference or " <>
+              "port, got: #{inspect(name)}"
+    end
+  end
+
+  defp stable?(term) when is_function(term) or is_pid(term) or is_reference(term),
+    do: false
+
+  defp stable?(term) when is_port(term), do: false
+  defp stable?(term) when is_tuple(term), do: term |> Tuple.to_list() |> stable?()
+  defp stable?([head | tail]), do: stable?(head) and stable?(tail)
+  defp stable?(%{} = map), do: Enum.all?(Map.to_list(map), &stable?/1)
+  defp stable?(_term), do: true
+
+  # Each entry of one sequence that carries a name carries its own: a later
+  # entry could not tell two of the same name apart.
+  defp names!(entries) do
+    entries
+    |> Enum.map(& &1.as)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&as!/1)
+    |> Enum.frequencies()
+    |> Enum.find(fn {_name, count} -> count > 1 end)
+    |> case do
+      nil ->
+        entries
+
+      {name, _count} ->
+        raise ArgumentError,
+              "as: #{inspect(name)} names more than one entry of a sequence; give each " <>
+                "entry of a sequence its own name"
+    end
+  end
 
   defp keys!(keyword, legal, place) do
     unless Keyword.keyword?(keyword) do
@@ -544,8 +619,11 @@ defmodule PropertyDamage.Next.StepSpec do
       process, and not one `fun` builds equal to it (write `parent()`),
       an unknown key in a keyword list, a weight that is not a positive
       integer, an entry that is not a command module, `{Module, keyword}`,
-      `parent()` or a spec, or a `shared:` that is neither a map nor a
-      function of one argument;
+      `parent()` or a spec, a `when:` or `fields:` function of any arity
+      but one, or a `shared:` that is neither a map nor a function of one
+      argument;
+    * for two entries of one sequence with equal `as:` names, and for a
+      name that holds a function, a pid, a reference or a port;
     * when a bare `fun` would expand an entry of its own result, naming
       `once/1` and `recurse/1`.
   """
@@ -778,7 +856,7 @@ defmodule PropertyDamage.Next.StepSpec do
     keyword = keys!(keyword, @alternative_keys, "an alternative")
 
     %Alternative{
-      entries: Enum.map(entries, &(&1 |> entry!(spec) |> hold(pending))),
+      entries: entries |> Enum.map(&(&1 |> entry!(spec) |> hold(pending))) |> names!(),
       weight: weight!(Keyword.get(keyword, :weight, 1), "an alternative's"),
       when: alternative_when!(keyword[:when]),
       shared: shared!(keyword[:shared])
@@ -859,11 +937,12 @@ defmodule PropertyDamage.Next.StepSpec do
   defp weight!(other, owner),
     do: raise(ArgumentError, "#{owner} weight is a positive integer, got: #{inspect(other)}")
 
-  defp when!(nil), do: nil
-  defp when!(fun) when is_function(fun, 1), do: fun
+  defp when!(nil, _place), do: nil
+  defp when!(fun, _place) when is_function(fun, 1), do: fun
 
-  defp when!(other) do
+  defp when!(other, place) do
     raise ArgumentError,
-          "a step's when: is nil or a function of the predicted state, got: #{inspect(other)}"
+          "the when: of #{place} is nil or a function of one argument, a " <>
+            "PropertyDamage.Next.Scope, got: #{inspect(other)}"
   end
 end

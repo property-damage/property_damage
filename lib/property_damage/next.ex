@@ -31,7 +31,8 @@ defmodule PropertyDamage.Next do
   such as the command as drawn, or a sequence of other commands. See
   `PropertyDamage.Next.StepSpec` for `rewrite/2` and the shape of the
   alternatives, and `PropertyDamage.Next.Step` for the leaves that a step
-  with alternatives sends.
+  with alternatives sends. Every function a spec gives to `when:`,
+  `fields:` or `shared:` receives one `PropertyDamage.Next.Scope`.
   """
 
   require Logger

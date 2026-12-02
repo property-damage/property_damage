@@ -9,14 +9,20 @@ defmodule PropertyDamage.Next.Model do
   implementing `PropertyDamage.Model.Simulator`), the projection that folds
   the predicted events into the state generation reads, whose checks run
   during execution, and further projections whose checks run (none by
-  default).
+  default). A `when:` function receives a `PropertyDamage.Next.Scope`, whose
+  `state` field holds the predicted state.
 
       defmodule PaymentsModel do
         use PropertyDamage.Next.Model
 
         alias PropertyDamage.Next.StepSpec
 
-        def steps, do: StepSpec.normalize([{Pay, weight: 2}, {Refund, when: &Refund.possible?/1}])
+        def steps do
+          StepSpec.normalize([
+            {Pay, weight: 2},
+            {Refund, when: fn %{state: state} -> Refund.possible?(state) end}
+          ])
+        end
         def simulator, do: PaymentsSimulator
         def command_sequence_projection, do: Payments
         def check_projections, do: [Payments]
