@@ -55,6 +55,8 @@ defmodule PropertyDamage.Next.StepSpec do
   spec raises, as an alternative and as an entry: write `parent()` for it.
   Only the spec the function received is the given one: a spec the function
   builds is a new draw, even when it equals the given one field for field.
+  The received spec stays the given one as long as the function returns it
+  unchanged, a copy passed through another process included.
 
   An entry is a command module, `{Module, keyword}` with `fields:`, `as:` and
   `assigns:`, a spec other than the given one, or `parent()`. An entry made
@@ -158,7 +160,11 @@ defmodule PropertyDamage.Next.StepSpec do
     as: nil,
     alternatives: [],
     parent_entry: false,
-    pending: []
+    pending: [],
+    # A reference set only on the copy of a spec that `rewrite/2` hands to a
+    # function, so that the copy, returned unchanged, tells itself apart
+    # from every other spec. No spec `rewrite/2` returns carries one.
+    stamp: nil
   ]
 
   defmodule Alternative do
@@ -236,7 +242,8 @@ defmodule PropertyDamage.Next.StepSpec do
           as: atom() | nil,
           alternatives: [Alternative.t()],
           parent_entry: boolean(),
-          pending: [{function(), :once | :recurse | :bare, :expand | :created | :self}]
+          pending: [{function(), :once | :recurse | :bare, :expand | :created | :self}],
+          stamp: reference() | nil
         }
 
   @step_keys [:weight, :when, :fields, :assigns]
@@ -617,8 +624,9 @@ defmodule PropertyDamage.Next.StepSpec do
     * when `fun` returns anything but a `%StepSpec{}` or a non-empty list,
       an empty list included;
     * when `fun` returns a spec with another `when:`;
-    * for an invalid alternative: the given spec itself, the very spec `fun`
-      received and not one equal to it (write `parent()`),
+    * for an invalid alternative: the given spec itself, the spec `fun`
+      received returned unchanged, even as a copy passed through another
+      process, and not one `fun` builds equal to it (write `parent()`),
       an unknown key in a keyword list, a weight that is not a positive
       integer, an entry that is not a command module, `{Module, keyword}`,
       `parent()` or a spec, or a `shared:` that is neither a map nor a
@@ -711,7 +719,7 @@ defmodule PropertyDamage.Next.StepSpec do
   defp visit(%__MODULE__{alternatives: [], pending: []} = spec, fun, mode) do
     case apply_fun(spec, fun) do
       {:spec, result} -> result
-      {:list, list} -> expand(spec, list, fun, mode)
+      {:list, list, received} -> expand(received, list, fun, mode)
     end
   end
 
@@ -726,8 +734,8 @@ defmodule PropertyDamage.Next.StepSpec do
       {:spec, result} ->
         %{result | pending: pending ++ [{fun, mode, :created}]}
 
-      {:list, list} ->
-        expand(bare, list, fun, mode)
+      {:list, list, received} ->
+        expand(received, list, fun, mode)
         %{spec | pending: pending ++ [{fun, mode, :self}]}
     end
   end
@@ -758,9 +766,9 @@ defmodule PropertyDamage.Next.StepSpec do
       {:spec, result} ->
         %{result | alternatives: alternatives}
 
-      {:list, list} ->
+      {:list, list, received} ->
         if Enum.any?(alternatives, &(&1.entries == :parent)),
-          do: expand_below(spec, bare, list, fun, mode),
+          do: expand_below(spec, received, list, fun, mode),
           else: spec
     end
   end
@@ -768,8 +776,8 @@ defmodule PropertyDamage.Next.StepSpec do
   # The list expands the spec that runs as it is, so its alternatives go one
   # level down: the `parent()` alternative becomes a sequence of one entry,
   # a copy of the spec that carries them. The alternative keeps its weight.
-  defp expand_below(spec, bare, list, fun, mode) do
-    nested = %{expand(bare, list, fun, mode) | parent_entry: true}
+  defp expand_below(spec, received, list, fun, mode) do
+    nested = %{expand(received, list, fun, mode) | parent_entry: true}
 
     alternatives =
       Enum.map(spec.alternatives, fn
@@ -780,10 +788,14 @@ defmodule PropertyDamage.Next.StepSpec do
     %{spec | alternatives: alternatives}
   end
 
+  # Calls `fun` on a stamped copy of `spec`. A returned list comes back with
+  # that copy, the received spec, against which the list's specs are checked.
   defp apply_fun(spec, fun) do
-    case fun.(spec) do
+    received = %{spec | stamp: make_ref()}
+
+    case fun.(received) do
       %__MODULE__{} = result ->
-        {:spec, result |> keeps_when!(spec, fun, :rewrite) |> note_layer(spec, fun)}
+        {:spec, result |> unstamp() |> keeps_when!(spec, fun, :rewrite) |> note_layer(spec, fun)}
 
       [] ->
         raise ArgumentError,
@@ -792,7 +804,7 @@ defmodule PropertyDamage.Next.StepSpec do
                 "one alternative"
 
       [_ | _] = list ->
-        {:list, list}
+        {:list, list, received}
 
       other ->
         raise ArgumentError,
@@ -801,11 +813,13 @@ defmodule PropertyDamage.Next.StepSpec do
     end
   end
 
-  defp expand(%__MODULE__{} = spec, list, fun, mode) do
+  # `received` is the stamped spec `fun` received; the expanded spec drops
+  # the stamp.
+  defp expand(%__MODULE__{} = received, list, fun, mode) do
     pending = if mode == :recurse, do: [{fun, :recurse, :expand}], else: []
-    alternatives = Enum.map(list, &alternative!(&1, spec, pending))
+    alternatives = Enum.map(list, &alternative!(&1, received, pending))
     if mode == :bare, do: refuse_expansion!(alternatives, fun)
-    %{spec | alternatives: alternatives}
+    %{received | alternatives: alternatives, stamp: nil}
   end
 
   # A bare function that would expand an entry it returned never stops
@@ -865,7 +879,9 @@ defmodule PropertyDamage.Next.StepSpec do
   defp hold(%__MODULE__{} = entry, pending), do: %{entry | pending: entry.pending ++ pending}
 
   defp entry!(%Parent{}, spec), do: %__MODULE__{command: spec.command, parent_entry: true}
-  defp entry!(%__MODULE__{} = other, spec), do: if(given?(other, spec), do: given!(), else: other)
+
+  defp entry!(%__MODULE__{} = other, spec),
+    do: if(given?(other, spec), do: given!(), else: unstamp(other))
 
   defp entry!(module, _spec) when is_atom(module),
     do: build(module, [], @entry_keys, "an entry of a sequence")
@@ -879,12 +895,27 @@ defmodule PropertyDamage.Next.StepSpec do
             "parent() or a spec, got: #{inspect(other)}"
   end
 
-  # Whether `returned` is the very spec the function received, not merely
-  # an equal one: a spec the function builds is a new draw, even when it
-  # equals the received spec field for field. Within one process a term
-  # passed through a function and returned is the same term in memory,
-  # while one built anew is not.
-  defp given?(returned, received), do: :erts_debug.same(returned, received)
+  # Whether `returned` is the spec the function received, unchanged: equal
+  # to it, stamp included. A copy made in another process keeps the stamp,
+  # so it is the received spec too. A spec the function builds carries no
+  # stamp, so it is a new draw, even when it equals the received spec field
+  # for field, and so is one derived from the received spec with a change.
+  defp given?(returned, received), do: returned == received
+
+  # Removes the stamp from a spec PD accepts from a function, and from the
+  # specs its alternatives hold, so that none outlives the call that set it.
+  defp unstamp(%__MODULE__{alternatives: alternatives} = spec) when is_list(alternatives),
+    do: %{spec | stamp: nil, alternatives: Enum.map(alternatives, &unstamp_entries/1)}
+
+  defp unstamp(%__MODULE__{} = spec), do: %{spec | stamp: nil}
+
+  defp unstamp_entries(%Alternative{entries: [_ | _] = entries} = alternative),
+    do: %{alternative | entries: Enum.map(entries, &unstamp_entry/1)}
+
+  defp unstamp_entries(alternative), do: alternative
+
+  defp unstamp_entry(%__MODULE__{} = entry), do: unstamp(entry)
+  defp unstamp_entry(entry), do: entry
 
   defp given! do
     raise ArgumentError,
