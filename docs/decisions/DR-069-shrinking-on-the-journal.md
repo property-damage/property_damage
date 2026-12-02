@@ -1,6 +1,6 @@
 # DR-069: The Shrinker Edits the Journal, and Generation Rebuilds Each Candidate
 
-**Status:** Accepted
+**Status:** Accepted. Amended by DR-085: a failing candidate is held as its plan as run, the plan rebuilt after a leaf took another listed outcome, and the shrinker edits no outcome entry.
 **Date:** 2026-11-22
 
 ## Context

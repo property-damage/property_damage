@@ -412,9 +412,9 @@ defmodule PropertyDamage.Next.Generation do
           acc = if index > 1, do: put_entry(acc, {key, :outcome}, index), else: acc
           {events, nullable, %{acc | outcomes: Map.put(acc.outcomes, key, listed)}}
 
-        simulated ->
-          plain!(simulated, command)
-          %{events: events, nullable: nullable} = marked(simulated, key)
+        predicted ->
+          plain!(predicted, command)
+          %{events: events, nullable: nullable} = marked(predicted, key)
           {events, nullable, acc}
       end
 
@@ -430,14 +430,14 @@ defmodule PropertyDamage.Next.Generation do
 
   # One outcome as a plan holds it: its events with a placeholder for each
   # external() marker, and the placeholders the system may answer nil for.
-  defp marked(simulated, key) do
+  defp marked(predicted, key) do
     events =
-      simulated
+      predicted
       |> Enum.with_index()
       |> Enum.map(fn {event, index} -> mark_externals(event, key, index, []) end)
 
     nullable =
-      for {event, index} <- Enum.with_index(simulated),
+      for {event, index} <- Enum.with_index(predicted),
           path <- maybe_paths(event, []),
           into: MapSet.new(),
           do: %Placeholder{step: key, event_index: index, path: Enum.reverse(path)}
@@ -489,15 +489,15 @@ defmodule PropertyDamage.Next.Generation do
   end
 
   # An `outcomes/1` value counts only as the whole result of `simulate/2`.
-  defp plain!(simulated, command) when is_list(simulated) do
-    if Enum.any?(simulated, &is_struct(&1, Outcomes)) do
+  defp plain!(predicted, command) when is_list(predicted) do
+    if Enum.any?(predicted, &is_struct(&1, Outcomes)) do
       raise ArgumentError,
             "#{inspect(command.__struct__)}: the simulator returned outcomes/1 inside a list; " <>
               "return it as the whole result of simulate/2"
     end
   end
 
-  defp plain!(_simulated, _command), do: :ok
+  defp plain!(_predicted, _command), do: :ok
 
   defp refuse_lanes!(%{lanes: 2, model: model}, command) do
     raise ArgumentError,
@@ -960,7 +960,7 @@ defmodule PropertyDamage.Next.Generation do
   defp mark_list(tail, _position, _key, _index, _path), do: tail
 
   # The paths, innermost key first, of the maybe_external() markers in a
-  # simulated event: the placeholders generation puts there are the ones
+  # predicted event: the placeholders generation puts there are the ones
   # the system may answer nil for. It walks the event as mark_externals/4
   # does, so the two agree on every path.
   defp maybe_paths(value, path) do

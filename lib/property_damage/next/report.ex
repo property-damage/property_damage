@@ -99,7 +99,7 @@ defmodule PropertyDamage.Next.Report do
 
     longest
     |> Enum.with_index()
-    |> Enum.map(fn {{fun, _outcome}, index} ->
+    |> Enum.map(fn {{fun, _mark}, index} ->
       changed =
         Enum.count(histories, fn history ->
           match?({_fun, :changed}, Enum.at(history, index))

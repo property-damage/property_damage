@@ -529,8 +529,8 @@ defmodule PropertyDamage.Next.StepSpec do
   end
 
   defp note_layer(result, original, fun) do
-    outcome = if unchanged?(result, original), do: :unchanged, else: :changed
-    %{result | history: result.history ++ [{fun, outcome}]}
+    mark = if unchanged?(result, original), do: :unchanged, else: :changed
+    %{result | history: result.history ++ [{fun, mark}]}
   end
 
   defp unchanged?(result, original), do: %{result | history: []} == %{original | history: []}

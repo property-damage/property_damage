@@ -1,6 +1,6 @@
 # DR-078: Execution Sends Each Leaf of a Step, and a Run Can Compare Each Leaf's Predicted Events With Its Real Ones
 
-**Status:** Accepted. Amends DR-077: decision 13 is superseded. Amended by DR-084: the option `compare_events:` is removed and every leaf outside the lanes is always compared, so decisions 6 and 7 are replaced; a placeholder that resolves to `nil` differs unless it came from `maybe_external()`, which adds to decision 8; and the alternative "Compare by default" is no longer rejected.
+**Status:** Accepted. Amends DR-077: decision 13 is superseded. Amended by DR-084: the option `compare_events:` is removed and every leaf outside the lanes is always compared, so decisions 6 and 7 are replaced; a placeholder that resolves to `nil` differs unless it came from `maybe_external()`, which adds to decision 8; and the alternative "Compare by default" is no longer rejected. Amended by DR-085: a leaf whose simulator listed outcomes matches when its real events equal any listed outcome, and a match with another one rebuilds the rest of the plan during the run.
 **Date:** 2026-12-01
 
 ## Context
