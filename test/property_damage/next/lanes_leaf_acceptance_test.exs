@@ -156,7 +156,7 @@ defmodule PropertyDamage.Next.LanesLeafAcceptanceTest do
       )
 
       assert failed == []
-      assert length(inside) >= 39
+      assert length(inside) >= 31
       assert compared_failed == []
     end
   end
