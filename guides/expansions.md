@@ -1,0 +1,837 @@
+# Steps with alternatives
+
+A step with alternatives lets one generated step run in more than one way.
+A top-up of 50 can run as one top-up of 50, or as a top-up of 20 followed
+by a top-up of 30. PropertyDamage (PD) picks one way for each step it draws, sends the
+commands of that way to your system one after another, and checks the
+result. When a run fails, PD shrinks the plan, and the way a step ran is
+part of what it shrinks.
+
+This guide covers the engine in `PropertyDamage.Next`. It starts with a
+quickstart you can follow in a new project. The later sections explain
+each part of the quickstart in more depth.
+
+## Words used in this guide
+
+- A **plan** is the list of steps PD draws for one run of your system.
+- A **step** is one member of the plan, drawn from a **step spec** in
+  your model's `steps/0`. To draw a step, PD generates a command from the
+  spec: the step's **drawn command**.
+- An **alternative** is one way a step may run. `parent()` is the
+  alternative that sends the drawn command as it is. A **sequence** is
+  the alternative that sends a list of commands instead.
+- An **entry** is one member of a sequence. An entry can have
+  alternatives of its own.
+- A **leaf** is a command PD sends to your system. A step without
+  alternatives is its own one leaf. A step that picks a sequence has one
+  leaf per entry, or more when an entry has a sequence of its own.
+
+## Quickstart
+
+The quickstart builds a wallet you can top up. The wallet has a bug: it
+accepts a top-up of less than 5 but never credits it. The model draws
+top-ups of 10 or more, so a single top-up never shows the bug. A top-up
+that runs as two smaller top-ups does.
+
+You need Elixir 1.17 or later and git.
+
+### 1. Create the project
+
+In an empty directory, clone PropertyDamage and create the project next
+to it:
+
+```bash
+git clone https://github.com/property-damage/property_damage.git
+mix new wallet
+cd wallet
+```
+
+The engine this guide uses is `PropertyDamage.Next`, in
+`property_damage/lib/property_damage/next.ex`. If your checkout lacks
+that file, check out a branch of PropertyDamage that has it.
+
+Open `mix.exs` and replace the `deps` function with:
+
+```elixir
+defp deps do
+  [
+    {:property_damage, path: "../property_damage"}
+  ]
+end
+```
+
+Then fetch the dependencies:
+
+```bash
+mix deps.get
+```
+
+### 2. Write the wallet, the model and the adapter
+
+Replace the content of `lib/wallet.ex` with the code below, and delete
+`test/wallet_test.exs`: its test calls `Wallet.hello/0`, which the new
+file no longer defines. The file holds seven modules:
+
+- `Wallet.Service` is the system under test: a wallet that keeps a
+  balance. It holds the bug.
+- `Wallet.ToppedUp` is the event a top-up produces.
+- `Wallet.TopUp` is the command: a top-up of an amount.
+- `Wallet.Simulator` predicts the event of a top-up before anything runs.
+- `Wallet.Balance` is a projection: it folds events into a state and
+  checks that state after every top-up.
+- `Wallet.Model` lists the steps. It gives the top-up two alternatives.
+- `Wallet.Adapter` sends each command to the wallet and returns the event
+  it observed.
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Service do
+  # A wallet that keeps a balance. Bug: a top-up of less than 5 is
+  # accepted, but the wallet never credits it.
+  use Agent
+
+  def start, do: Agent.start(fn -> 0 end)
+
+  def stop(wallet), do: Agent.stop(wallet)
+
+  def top_up(wallet, amount) do
+    Agent.get_and_update(wallet, fn balance ->
+      new_balance = if amount < 5, do: balance, else: balance + amount
+      {new_balance, new_balance}
+    end)
+  end
+end
+
+defmodule Wallet.ToppedUp do
+  # What a top-up produces: the amount and the balance the wallet reports.
+  defstruct [:amount, :balance]
+end
+
+defmodule Wallet.TopUp do
+  # A top-up of 10 to 100. A step that writes `fields:` replaces the
+  # drawn amount with its own.
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount]
+
+  def generator(_state, fields), do: Map.merge(%{amount: integer(10..100)}, fields)
+end
+
+defmodule Wallet.Simulator do
+  # Predicts the event of a top-up from the state the model expects.
+  @behaviour PropertyDamage.Model.Simulator
+
+  @impl true
+  def simulate(%Wallet.TopUp{amount: amount}, state),
+    do: [%Wallet.ToppedUp{amount: amount, balance: state.expected + amount}]
+end
+
+defmodule Wallet.Balance do
+  # The balance the model expects and the balance the wallet reported.
+  use PropertyDamage.Model.Projection
+
+  @impl true
+  def init, do: %{expected: 0, reported: 0}
+
+  @impl true
+  def apply(state, %Wallet.ToppedUp{amount: amount, balance: balance}),
+    do: %{expected: state.expected + amount, reported: balance}
+
+  @check every: Wallet.TopUp
+  def balance_matches(state, _command) do
+    state.reported == state.expected or
+      PropertyDamage.fail!(
+        "the wallet reports #{state.reported}, the model expects #{state.expected}"
+      )
+  end
+end
+
+defmodule Wallet.Model do
+  # One kind of step: a top-up, which runs as it is or as two top-ups
+  # that add up to it.
+  use PropertyDamage.Next.Model
+
+  import PropertyDamage.Next.StepSpec, only: [parent: 0, once: 1]
+  import PropertyDamage.Next.Gen, only: [integer: 1]
+
+  alias PropertyDamage.Next.StepSpec
+  alias Wallet.TopUp
+
+  def steps do
+    StepSpec.rewrite([TopUp], once(&split/1))
+  end
+
+  defp split(%StepSpec{command: TopUp}) do
+    [
+      parent(),
+      {[
+         {TopUp, fields: fn %{shared: shared} -> %{amount: shared.first} end},
+         {TopUp,
+          fields: fn %{parent: top_up, shared: shared} ->
+            %{amount: top_up.amount - shared.first}
+          end}
+       ], shared: fn %{parent: top_up} -> %{first: integer(1..(top_up.amount - 1))} end}
+    ]
+  end
+
+  def simulator, do: Wallet.Simulator
+  def command_sequence_projection, do: Wallet.Balance
+end
+
+defmodule Wallet.Adapter do
+  # Starts a wallet for each run and sends each top-up to it.
+  @behaviour PropertyDamage.Next.Adapter
+
+  @impl true
+  def setup(_config, _runtime), do: Wallet.Service.start()
+
+  @impl true
+  def execute(%Wallet.TopUp{amount: amount}, _assigns, wallet) do
+    balance = Wallet.Service.top_up(wallet, amount)
+    {:ok, [%Wallet.ToppedUp{amount: amount, balance: balance}]}
+  end
+
+  @impl true
+  def teardown(wallet), do: Wallet.Service.stop(wallet)
+end
+```
+
+### 3. Run it
+
+Create `run.exs` in the project directory:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+{:error, failure} =
+  PropertyDamage.Next.run(model: Wallet.Model, adapter: Wallet.Adapter, seed: 1)
+
+IO.puts(PropertyDamage.Next.Failure.format(failure))
+```
+
+Then run the script:
+
+```bash
+mix run run.exs
+```
+
+The run fails, and PD prints the shrunk plan:
+
+```text
+Failed at step {0, 5}: {:check, :balance_matches, "the wallet reports 0, the model expects 1"}
+Steps
+  {0, 5} %Wallet.TopUp{amount: 10}
+    {{0, 5}, 0} %Wallet.TopUp{amount: 1}
+    {{0, 5}, 1} %Wallet.TopUp{amount: 9}
+Shrink runs: 8
+```
+
+### 4. Read the failure
+
+- The first line names the step that failed, `{0, 5}`, and the reason:
+  the check `balance_matches` failed with its message.
+- Under `Steps` is the shrunk plan. It holds one step, a top-up of 10.
+  `{0, 5}` is the step's key: lane 0 (the plan has one lane) and slot 5.
+  The step kept its slot while the shrink removed the steps before it.
+- The two indented lines are the step's leaves. The step picked the
+  sequence, so PD sent a top-up of 1, then a top-up of 9. The wallet did
+  not credit the top-up of 1, so the check failed after that leaf.
+- `Shrink runs: 8` is the number of plans PD ran while it shrank the
+  failing plan to this one.
+
+The shrunk plan is the smallest the model can build that still fails. A
+top-up is at least 10. The split's first part is at least 1, and the
+wallet loses any top-up of less than 5.
+
+### 5. Fix the bug and run again
+
+In `lib/wallet.ex`, replace the `Wallet.Service` module with one that
+credits every top-up:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Service do
+  # A wallet that keeps a balance.
+  use Agent
+
+  def start, do: Agent.start(fn -> 0 end)
+
+  def stop(wallet), do: Agent.stop(wallet)
+
+  def top_up(wallet, amount) do
+    Agent.get_and_update(wallet, fn balance -> {balance + amount, balance + amount} end)
+  end
+end
+```
+
+Replace the content of `run.exs` with a run that expects a pass:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+{:ok, report} =
+  PropertyDamage.Next.run(model: Wallet.Model, adapter: Wallet.Adapter, seed: 1)
+
+IO.puts("#{report.plans} plans passed")
+```
+
+`mix run run.exs` now prints `100 plans passed`.
+
+The rest of this guide uses the fixed wallet. Its longer examples build
+on the modules of `lib/wallet.ex`. To try one, save it in the project as
+a script, such as `example.exs`, and run `mix run example.exs`.
+
+## How a run fits together
+
+`PropertyDamage.Next.run/1` takes a model, an adapter and a seed. The
+quickstart used each piece once:
+
+- The **model** (`PropertyDamage.Next.Model`) lists the step specs in
+  `steps/0`, names a simulator in `simulator/0`, and names a projection
+  in `command_sequence_projection/0`. It may name more projections in
+  `check_projections/0`.
+- A **command module** (`PropertyDamage.Next.Command`) defines a struct
+  and a `generator/2`. The generator returns a map from field name to a
+  value or a generator, and PD draws each generator.
+- The **simulator** predicts the events of each command from the
+  predicted state. PD calls it while it builds a plan, before anything
+  runs, so a later step can depend on what an earlier one predicts.
+- A **projection** folds events into a state. While PD builds a plan, the
+  projection folds predicted events. While the plan runs, it folds the
+  events your adapter returns, and its `@check` functions run.
+- The **adapter** (`PropertyDamage.Next.Adapter`) starts the system in
+  `setup/2`, sends each leaf in `execute/3`, and stops the system in
+  `teardown/1`. `execute/3` returns `{:ok, events}` or
+  `{:error, reason}`.
+
+For each plan, PD calls `setup/2`, then `execute/3` once per leaf, then
+`teardown/1`. PD builds up to `:max_plans` plans (default 100) of up to
+`:max_steps` steps (default 20). The same seed builds the same plans, so a
+failure reproduces.
+
+`run/1` returns `{:ok, report}` when every plan passes, or
+`{:error, failure}` for the first plan that fails, shrunk.
+`PropertyDamage.Next.Failure.format/1` prints a failure, and
+`failure.journal` replays it with `PropertyDamage.Next.replay/2`.
+
+## Stating alternatives
+
+`PropertyDamage.Next.StepSpec.rewrite/2` is the one function that gives
+a step alternatives. It takes the step specs and a function. PD calls the
+function with each spec. The function returns the spec unchanged, or a
+list of alternatives for it.
+
+```elixir
+StepSpec.rewrite([TopUp], once(&split/1))
+```
+
+### The alternatives
+
+The list the function returns holds one or more alternatives:
+
+- `parent()` sends the drawn command as it is.
+- A list of entries is a sequence: PD sends its entries one after
+  another.
+- Either one inside a tuple with options: `{parent(), weight: 3}` or
+  `{[entry, entry], weight: 1, when: ..., shared: ...}`.
+
+PD picks one alternative by weight each time it draws the step. An
+alternative without `weight:` counts 1. The order matters to the shrink:
+PD lowers a pick toward the first alternative, so put the plainest one,
+usually `parent()`, first.
+
+The tuple of a sequence also takes:
+
+- `when:` a function that says whether PD may pick the sequence. It
+  receives a map with `state` (the predicted state) and `parent` (the
+  drawn command).
+- `shared:` a map, or a function of the same map that returns one. PD
+  draws its values once per pick, and every entry of the sequence reads
+  them under `shared`.
+
+The quickstart's split uses `shared:` to draw the first part once, so
+that both entries agree on it. Its top-ups are always 10 or more, so the
+split needs no `when:`. A model whose amounts can be 1 would add
+`when: fn %{parent: top_up} -> top_up.amount >= 2 end`, because a top-up
+of 1 cannot split into two top-ups of at least 1.
+
+### Entries
+
+An entry is one of:
+
+- a command module, such as `TopUp`;
+- `{Module, options}`, with `fields:`, `as:` and `assigns:`;
+- `parent()`, which sends the drawn command as one entry of the sequence.
+
+`fields:` is a map, or a function that returns a map. PD hands the map to
+the command's `generator/2` exactly as written, and the generator merges
+it over its own map. The function receives a map with `state`, `parent`
+and `shared`. Every key must be a field of the command's struct.
+Otherwise PD raises `ArgumentError`: for a map when the model loads, for
+a function when PD draws the entry.
+
+The next model lets a top-up run as itself followed by a confirmation of
+the balance. It names the
+first entry with `as:` and reads its predicted event in a later entry
+with `PropertyDamage.Next.Command.event/2`. A `fields:` function of two
+arguments receives the named entries as its second argument:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Confirm do
+  # Asks the wallet to confirm the balance it reported.
+  use PropertyDamage.Next.Command
+
+  defstruct [:balance]
+end
+
+defmodule Wallet.ConfirmedModel do
+  use PropertyDamage.Next.Model
+
+  import PropertyDamage.Next.StepSpec, only: [parent: 0, once: 1]
+  import PropertyDamage.Next.Command, only: [event: 2]
+
+  alias PropertyDamage.Next.StepSpec
+  alias Wallet.{Confirm, ToppedUp, TopUp}
+
+  def steps do
+    StepSpec.rewrite([TopUp], once(&confirmed/1))
+  end
+
+  # A top-up runs as it is, or as the same top-up followed by a
+  # confirmation of the balance it predicts.
+  defp confirmed(%StepSpec{command: TopUp}) do
+    [
+      parent(),
+      [
+        {TopUp, fields: fn %{parent: top_up} -> %{amount: top_up.amount} end, as: :top_up},
+        {Confirm,
+         fields: fn _pd, %{top_up: events} -> %{balance: event(events, ToppedUp).balance} end}
+      ]
+    ]
+  end
+
+  def simulator, do: Wallet.ConfirmedSimulator
+  def command_sequence_projection, do: Wallet.Balance
+end
+
+defmodule Wallet.ConfirmedSimulator do
+  @behaviour PropertyDamage.Model.Simulator
+
+  @impl true
+  def simulate(%Wallet.Confirm{}, _state), do: []
+  def simulate(command, state), do: Wallet.Simulator.simulate(command, state)
+end
+
+plan = PropertyDamage.Next.plan(Wallet.ConfirmedModel, 3)
+
+for step <- plan.steps, leaf <- step.leaves || [] do
+  IO.inspect(leaf.command)
+end
+```
+
+`Wallet.Confirm` defines no `generator/2`, so it uses the default one,
+which returns the fields as they are. The adapter would need a clause for
+`Wallet.Confirm` before this model could run.
+
+### Assigns
+
+An assign is a value PD draws for your adapter rather than for the
+command's struct, for example whether to retry a request. A step or an
+entry sets assigns with `assigns:`, a map from key to generator, or a
+function of the drawn command. A leaf receives the assigns of every
+level above it, merged with `Map.merge/2` from the step down, its own
+last. A `parent()` entry adds none of its own.
+
+The adapter receives a leaf's assigns as the second argument of
+`execute/3`. It must acknowledge each assign it acts on with
+`PropertyDamage.Next.Runtime.ack/2`. A run in which some step set an
+assign that no call acknowledged fails with
+`{:unacknowledged_assigns, rows}`, so an adapter cannot silently ignore
+an assign the model draws.
+
+### `once/1`, `recurse/1` and later functions
+
+The function you give `rewrite/2` may return entries of the same command
+as the spec it receives. The quickstart's split returns two `TopUp`
+entries. Should PD apply the function to those entries too? You decide by
+wrapping the function:
+
+- `once(fun)` applies `fun` only to the specs `rewrite/2` receives. A
+  split top-up splits once.
+- `recurse(fun)` also applies `fun` to the entries it returned, one level
+  at a time. A half of a split top-up may split again, and so on.
+
+A bare function that would expand an entry it returned raises when the
+model loads, and the message names both wrappers. A recursive split needs
+a `when:` that stops it: PD raises during generation when a leaf would sit
+more than 32 levels below its step.
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.DeepModel do
+  # A top-up runs as it is or as two top-ups, and each of those may split
+  # again while it is 2 or more.
+  use PropertyDamage.Next.Model
+
+  import PropertyDamage.Next.StepSpec, only: [parent: 0, recurse: 1]
+  import PropertyDamage.Next.Gen, only: [integer: 1]
+
+  alias PropertyDamage.Next.StepSpec
+  alias Wallet.TopUp
+
+  def steps do
+    StepSpec.rewrite([TopUp], recurse(&split/1))
+  end
+
+  defp split(%StepSpec{command: TopUp}) do
+    [
+      parent(),
+      {[
+         {TopUp, fields: fn %{shared: shared} -> %{amount: shared.first} end},
+         {TopUp,
+          fields: fn %{parent: top_up, shared: shared} ->
+            %{amount: top_up.amount - shared.first}
+          end}
+       ],
+       when: fn %{parent: top_up} -> top_up.amount >= 2 end,
+       shared: fn %{parent: top_up} -> %{first: integer(1..(top_up.amount - 1))} end}
+    ]
+  end
+
+  def simulator, do: Wallet.Simulator
+  def command_sequence_projection, do: Wallet.Balance
+end
+
+{:ok, _report} =
+  PropertyDamage.Next.run(model: Wallet.DeepModel, adapter: Wallet.Adapter, seed: 1)
+```
+
+You can call `rewrite/2` more than once. A function given to a later
+`rewrite/2` applies to every leaf that earlier functions produced, as a
+level of its own. `StepSpec.merge/2` changes a spec without expanding it:
+it sets `fields:` and `assigns:`. A later function that merges an assign
+into every spec gives every leaf that assign:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.RetryModel do
+  # The quickstart's steps, with a retry assign on every leaf.
+  use PropertyDamage.Next.Model
+
+  import PropertyDamage.Next.Gen, only: [member_of: 1]
+
+  alias PropertyDamage.Next.StepSpec
+
+  def steps do
+    StepSpec.rewrite(
+      Wallet.Model.steps(),
+      &StepSpec.merge(&1, assigns: %{retry: member_of([false, true])})
+    )
+  end
+
+  def simulator, do: Wallet.Simulator
+  def command_sequence_projection, do: Wallet.Balance
+end
+
+plan = PropertyDamage.Next.plan(Wallet.RetryModel, 1)
+
+for step <- plan.steps, leaf <- step.leaves do
+  true = Map.has_key?(leaf.assigns, :retry)
+end
+```
+
+The adapter must then acknowledge `:retry` whenever a leaf carries it
+(see "Assigns").
+
+## What generation does with alternatives
+
+PD builds a plan before it runs anything. For a step whose spec has
+alternatives, PD:
+
+1. draws the step's command and assigns, as for any step;
+2. picks one alternative by weight, among those whose `when:` holds, and
+   records the pick in the plan's journal;
+3. draws the `shared:` values of the pick, once;
+4. draws each entry in order, depth first. An entry with alternatives of
+   its own picks among them in the same way.
+
+Each leaf is predicted in turn. PD calls the simulator for a leaf with the
+state after the earlier leaves, so a later entry can depend on what an
+earlier one predicts.
+
+Each leaf has a key that nests one level per expansion below the step's
+key. In the quickstart, the step `{0, 5}` has leaves `{{0, 5}, 0}` and
+`{{0, 5}, 1}`: positions 0 and 1 of the sequence the step picked. A step
+that picks `parent()` has one leaf, whose key is the step's key.
+
+`PropertyDamage.Next.plan/3` builds a plan without running it, which
+helps you check what a model draws:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+plan = PropertyDamage.Next.plan(Wallet.Model, 1)
+
+for step <- plan.steps do
+  {pick, commands} = step.path
+  IO.puts("#{inspect(step.key)}: alternative #{pick}, leaf count #{length(commands)}")
+end
+```
+
+On seed 1 the first lines read:
+
+```text
+{0, 1}: alternative 0, leaf count 1
+{0, 2}: alternative 0, leaf count 1
+{0, 3}: alternative 0, leaf count 1
+{0, 4}: alternative 1, leaf count 2
+```
+
+`step.path` holds the pick: the index of the alternative, counted from 0
+in the order your function returned them, and the leaf commands in order.
+Alternative 0 is `parent()` in `Wallet.Model`, so those steps have one
+leaf. `step.leaves` lists each leaf as
+`%{key: key, command: command, assigns: assigns}`. Both are `nil` for a
+step whose spec has no alternatives.
+
+If no alternative is offered at a step, generation raises. Leave one
+alternative without a `when:`, such as `parent()`.
+
+## Running each leaf, and comparing events
+
+PD sends each leaf as its own call of `execute/3`, in order, with the
+leaf's command and its merged assigns. After each leaf the projections
+fold the events the adapter returned, and the checks run. A failing leaf
+fails the run at its step, and later leaves of that step do not run.
+
+A value your system mints for one leaf reaches later leaves as the real
+value. A field marked with `PropertyDamage.external()` in an event struct
+is minted by your system. While PD builds the plan, such a field holds a
+placeholder. When the leaf runs, PD replaces the placeholder with the
+value the system returned.
+
+### `compare_events:`
+
+A model finds only the faults its checks catch. With
+`compare_events: true`, PD also compares each leaf's real events with the
+events the simulator predicted for it. PD compares, in order:
+
+1. the number of events;
+2. the module of the event at each position;
+3. every field, with `==`, through structs, maps, lists and tuples.
+
+A field whose prediction holds a placeholder equals only the real value
+that placeholder stands for. A system that answers with an id it minted
+for another command therefore differs.
+
+The comparison runs after the leaf completes and before the checks run.
+A difference fails the run with
+`{:events_differ, leaf_key, predicted, real}`. The option is off by
+default.
+
+The next example wraps the fixed wallet in an adapter that misreports the
+balance after a top-up of less than 5. The model's projection holds no
+check, so only the comparison finds the fault:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Expected do
+  # The balance the model expects, with no check.
+  use PropertyDamage.Model.Projection
+
+  @impl true
+  def init, do: %{expected: 0}
+
+  @impl true
+  def apply(state, %Wallet.ToppedUp{amount: amount}), do: %{expected: state.expected + amount}
+end
+
+defmodule Wallet.UncheckedModel do
+  use PropertyDamage.Next.Model
+
+  def steps, do: Wallet.Model.steps()
+  def simulator, do: Wallet.Simulator
+  def command_sequence_projection, do: Wallet.Expected
+end
+
+defmodule Wallet.MisreportingAdapter do
+  # Reports the balance from before a top-up of less than 5.
+  @behaviour PropertyDamage.Next.Adapter
+
+  @impl true
+  def setup(config, runtime), do: Wallet.Adapter.setup(config, runtime)
+
+  @impl true
+  def execute(%Wallet.TopUp{amount: amount}, _assigns, wallet) do
+    balance = Wallet.Service.top_up(wallet, amount)
+    reported = if amount < 5, do: balance - amount, else: balance
+    {:ok, [%Wallet.ToppedUp{amount: amount, balance: reported}]}
+  end
+
+  @impl true
+  def teardown(wallet), do: Wallet.Adapter.teardown(wallet)
+end
+
+options = [model: Wallet.UncheckedModel, adapter: Wallet.MisreportingAdapter, seed: 1]
+
+{:ok, _report} = PropertyDamage.Next.run(options)
+{:error, failure} = PropertyDamage.Next.run([compare_events: true] ++ options)
+
+IO.puts(PropertyDamage.Next.Failure.format(failure))
+```
+
+The run without the option passes. The run with it fails:
+
+```text
+Failed at step {0, 5}: {:events_differ, {{0, 5}, 0}, [%Wallet.ToppedUp{amount: 1, balance: 1}], [%Wallet.ToppedUp{amount: 1, balance: 0}]}
+Steps
+  {0, 5} %Wallet.TopUp{amount: 10}
+    {{0, 5}, 0} %Wallet.TopUp{amount: 1}
+    {{0, 5}, 1} %Wallet.TopUp{amount: 9}
+Shrink runs: 8
+```
+
+The reason names the leaf `{{0, 5}, 0}`, the event the simulator
+predicted, and the event the adapter returned.
+
+What the comparison does not do:
+
+- It compares nothing inside lanes (see "Two lanes").
+- The journal does not record the option. To replay a failure the
+  comparison found, pass `compare_events: true` to
+  `PropertyDamage.Next.replay/2` again. Without it, the replay may pass.
+- A field your simulator cannot predict exactly, such as a timestamp,
+  differs on every leaf. Leave such a field out of the event struct, or
+  keep the option off for that model.
+
+## How the shrink reduces an expanded failure
+
+When a plan fails, PD shrinks it: it edits the plan's draws, rebuilds
+each candidate plan, runs it, and keeps a candidate that fails the same
+way at the same step or an earlier one. For a step with alternatives, the
+shrink also:
+
+- lowers each pick toward the first alternative, so a step that can run as
+  `parent()` ends up doing so unless the failure needs the sequence;
+- removes a step together with all its leaves, and together with every
+  later step that uses a value one of those leaves minted. It never
+  removes one leaf alone;
+- lifts a child: it replaces a step, or an entry below it, by one of the
+  entries of the alternative it picked, and keeps the result only when
+  the plan gets smaller.
+
+"Fails the same way" means the same failed check, the same adapter error
+(its tag, for a tagged tuple such as `{:declined, id}`), or the same
+exception module. For `:events_differ`, it means the same kind of
+difference: the number of events, the module of an event, or its fields.
+
+### The run budget
+
+The shrink runs at most `:max_shrink_runs` plans (default 100). A failure
+at a leaf two or more levels below its step can need several hundred
+runs to reach the smallest plan, because every lift and every lowered
+pick costs a run. When the budget ends the shrink, `failure.shrink_ended`
+is `:cap` and the printed failure ends with a line that says so. Raise the
+budget for such a model:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+options = [
+  model: Wallet.UncheckedModel,
+  adapter: Wallet.MisreportingAdapter,
+  seed: 1,
+  compare_events: true
+]
+
+{:error, capped} = PropertyDamage.Next.run([max_shrink_runs: 3] ++ options)
+IO.puts(PropertyDamage.Next.Failure.format(capped))
+
+{:error, done} = PropertyDamage.Next.run([max_shrink_runs: 1_000] ++ options)
+IO.inspect({capped.shrink_ended, done.shrink_ended})
+```
+
+With a budget of 3, the printed failure ends with:
+
+```text
+Shrinking stopped at 3 runs (max_shrink_runs). The plan may shrink further.
+```
+
+With a budget of 1,000, the shrink ends on its own, and `shrink_ended` is
+`:done`.
+
+## Two lanes
+
+With `lanes: 2`, a plan has a prefix of `:max_steps` steps, then two lanes
+of `:lane_steps` steps each (default 3). The prefix runs first. Then the
+two lanes run interleaved on a schedule that PD draws into the plan.
+
+Every leaf of a lane step is a point of that schedule. The other lane may
+run between two leaves of one step. Inside one leaf, your adapter may
+also return `{:yield, continuation}` to mark a place where the other lane
+may run; PD calls `continuation` later to finish the leaf. Each leaf may
+yield at most `:yields` times (default 1). See
+`PropertyDamage.Next.Adapter` for the rules of a yield.
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+{:ok, report} =
+  PropertyDamage.Next.run(
+    model: Wallet.Model,
+    adapter: Wallet.Adapter,
+    seed: 1,
+    max_steps: 2,
+    lanes: 2
+  )
+
+IO.puts("#{report.plans} plans passed in two lanes")
+```
+
+PD predicts each lane as if the other lane did not run, from the state
+after the prefix. A lane step can therefore use a value of the prefix or
+of an earlier step of its own lane, never one of the other lane. While the
+plan runs, the projections fold each leaf's real events when the leaf
+completes, so the leaves of the two lanes fold in the order they
+complete. A check should state a bound that holds whatever the order,
+rather than compare a step with its own lane's prediction.
+
+`compare_events: true` compares the leaves of the prefix and nothing
+inside the lanes, because each lane's prediction ignores the other lane.
+
+In a plan with two lanes, the shrink may also remove a lane-1 step and
+give its schedule position to the next step of lane 1, so that step runs
+where the removed one ran.
+
+## Limits
+
+These are the limits of steps with alternatives as built:
+
+- **No atomic sequence.** No option keeps the other lane out of a
+  sequence. If your system must see two commands with nothing in
+  between, keep them as one command.
+- **Depth.** A leaf may sit at most 32 levels below its step. A deeper
+  expansion raises during generation and asks for a `when:` that stops
+  it.
+- **The comparison is per leaf and exact.** `compare_events:` has one
+  form: count, module, then every field with `==`. It accepts no second
+  answer of your system, and it compares nothing inside lanes.
+- **Lanes predict alone.** A model whose prediction for one lane depends
+  on what the other lane did is not supported.
+- **The failure names the step.** A failure other than `:events_differ`
+  (a failed check, an adapter error, a raise) names the failing step, not
+  the leaf. The printed failure lists the step's leaves below it.
+- **The printed leaves are the drawn commands.** `Failure.format/1`
+  prints each leaf as generation drew it, placeholders included, not the
+  concrete command PD sent. A step that picked `parent()` prints one leaf
+  line equal to its step line.
+- **The shrink budget.** The default of 100 shrink runs may stop before
+  the smallest plan of a deep expansion (see "The run budget").
+- **Fields and generators.** `fields:` on a command module that defines
+  `generator/1` raises when the model loads; define `generator/2` to
+  receive fields.
+
+## See also
+
+- `PropertyDamage.Next.StepSpec`: every form `rewrite/2` accepts, with
+  the load-time errors.
+- `PropertyDamage.Next.run/1`: every option of a run.
+- `PropertyDamage.Next.Step` and `PropertyDamage.Next.Plan`: the shape of
+  a built plan.
+- `PropertyDamage.Next.Failure`: every failure reason.

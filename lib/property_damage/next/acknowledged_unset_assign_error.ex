@@ -1,10 +1,13 @@
 defmodule PropertyDamage.Next.AcknowledgedUnsetAssignError do
   @moduledoc """
-  Raised when an adapter acknowledges an assign the running step did not set.
+  Raised when an adapter acknowledges an assign the command it is running
+  did not carry.
 
-  An assign is unset at a step when the step has no such key, or its drawn
-  value is `nil` or `false`. `key` is the acknowledged key and `assigns` the
-  keys the step did set. The error is a misuse of PD, not a failure of the
+  An assign is unset when the command's assigns have no such key, or its
+  drawn value is `nil` or `false`. The command is a leaf for a step with
+  alternatives (see `PropertyDamage.Next.Step`), and the step itself
+  otherwise. `key` is the acknowledged key and `assigns` the keys that
+  command did set. The error is a misuse of PD, not a failure of the
   system under test: `PropertyDamage.Next.run/1` and
   `PropertyDamage.Next.replay/2` raise it, and a run does not shrink it.
   """

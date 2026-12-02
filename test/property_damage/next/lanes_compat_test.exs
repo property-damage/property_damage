@@ -46,7 +46,15 @@ defmodule PropertyDamage.Next.LanesCompatTest do
     content
   end
 
-  defp prefix_key?(key), do: match?({0, _slot}, elem(key, 0))
+  # A journal key starts with the key of its node. A node below a step has
+  # the key `{parent_key, position}`, so its step's key is the innermost
+  # one: the entries of a step's leaves belong to the prefix with the step.
+  defp prefix_key?(key), do: match?({0, _slot}, step_key(elem(key, 0)))
+
+  defp step_key({parent, position}) when is_tuple(parent) and is_integer(position),
+    do: step_key(parent)
+
+  defp step_key(key), do: key
 
   describe "one lane given explicitly" do
     for engine <- [Native, StreamDataSource] do

@@ -97,7 +97,7 @@ defmodule PropertyDamage.Next.StepSpec do
   Wrap the function to say what is meant. `once(fun)` applies `fun` to the
   specs it is given only. `recurse(fun)` also applies `fun` again to the
   entries it produced, one level at a time: each such entry holds `fun`
-  pending, and `resolve/1` applies it.
+  pending, and generation applies it when it reaches the entry.
 
   A function given to a later `rewrite/2` that changes a spec, rather than
   expanding it, also changes every spec that has alternatives, since PD
@@ -229,13 +229,20 @@ defmodule PropertyDamage.Next.StepSpec do
   @merge_keys [:fields, :assigns]
 
   @doc """
-  Turns a list of members into specs.
+  Turns a list of members into specs, in order, and returns them.
 
-  `Module` is `{Module, []}`. In `{Module, keyword}` the keyword list holds
-  PD's own keys, checked strictly: `weight`, `when`, `fields` and
-  `assigns`. A `%StepSpec{}` is taken as it is. A module that does not
-  use `PropertyDamage.Next.Command` is refused, and so is a list of
-  commands or `parent/0`.
+  `entries` is a list of members: `Module` is `{Module, []}`. In
+  `{Module, keyword}` the keyword list holds PD's own keys, checked
+  strictly: `weight`, `when`, `fields` and `assigns`. A `%StepSpec{}` is
+  taken as it is. The specs have no `id` yet; PD sets it when it loads the
+  model (see `PropertyDamage.Next.Model`).
+
+  Raises `ArgumentError` for a module that does not use
+  `PropertyDamage.Next.Command`, for a key outside the four above, for a
+  weight that is not a positive integer, for a `when:` that is neither
+  `nil` nor a function of one argument, for `fields:` or `assigns:` of the
+  wrong shape (see `merge/2`), and for any other member, a list of commands
+  and `parent/0` included.
   """
   @spec normalize([member()]) :: [t()]
   def normalize(entries) when is_list(entries), do: Enum.map(entries, &new/1)
@@ -275,9 +282,9 @@ defmodule PropertyDamage.Next.StepSpec do
   # --- Values of fields: and assigns:
 
   @doc """
-  Sets `fields:` and `assigns:` on `spec`.
+  Sets `fields:` and `assigns:` on `spec` and returns the spec.
 
-  `fields:` is a map from field name to value or generator, or a function
+  `keyword` takes `fields:` and `assigns:`. `fields:` is a map from field name to value or generator, or a function
   of PD's map, or of PD's map and the earlier named entries. A map merges
   into a map the spec already has; any other value replaces the earlier
   one. A key that is not a field of the command's struct raises, and so
@@ -286,7 +293,12 @@ defmodule PropertyDamage.Next.StepSpec do
   each, or a function of the drawn command that returns such a map. A map
   sets its keys. A function adds to the functions the spec already has: at
   a draw PD calls each in order, and the later one wins a key they share.
-  Any other key raises, naming `merge/2`.
+
+  Raises `ArgumentError` for any other key (`weight:`, `when:` and `as:`
+  included), naming `merge/2`; for a `fields:` or `assigns:` value of
+  another shape; for an assign value that is not a generator; for a
+  `fields:` key that is not a field of the command's struct; and for
+  `fields:` on a command module that defines `generator/1`.
   """
   @spec merge(t(), keyword()) :: t()
   def merge(%__MODULE__{} = spec, keyword) do
@@ -513,11 +525,17 @@ defmodule PropertyDamage.Next.StepSpec do
 
   @doc """
   Stands for the spec a function given to `rewrite/2` received, inside the
-  list that function returns.
+  list that function returns. It takes no arguments and returns a marker
+  that only `rewrite/2` reads.
 
   As an alternative it is the drawn command as it is. As an entry of a
   sequence it sends the drawn command, which carries the command of the
-  given spec. `{parent(), weight: n}` weighs the alternative.
+  given spec. `{parent(), weight: n}` weighs the alternative, `n` being a
+  positive integer, and takes no other key.
+
+  `parent()` itself raises nothing. Outside the list that a function given
+  to `rewrite/2` returns it is not a step: `normalize/1`, and so `rewrite/2`
+  on a list of members, raises `ArgumentError` for it.
   """
   @spec parent() :: parent()
   def parent, do: %Parent{}
@@ -525,8 +543,13 @@ defmodule PropertyDamage.Next.StepSpec do
   @doc """
   Wraps `fun` so that `rewrite/2` applies it only to the specs it is given.
 
-  The entries `fun` returns are left as they are. Use it for a function that
-  would expand an entry of its own result: a bare function raises there.
+  `fun` is a function of one spec that returns a spec or a non-empty list
+  of alternatives, as `rewrite/2` takes it. The result is a value to give
+  to `rewrite/2` in place of `fun`: it applies `fun` to the specs of the
+  list and leaves the entries `fun` returns as they are. Use it for a
+  function that would expand an entry of its own result: a bare function
+  raises there. A `fun` that is not a function of one argument raises
+  `FunctionClauseError`.
   """
   @spec once((t() -> t() | [alternative()])) :: reach()
   def once(fun) when is_function(fun, 1), do: %Reach{fun: fun, mode: :once}
@@ -535,20 +558,27 @@ defmodule PropertyDamage.Next.StepSpec do
   Wraps `fun` so that `rewrite/2` also applies it to the entries it produced,
   one level at a time.
 
-  Each entry holds `fun` pending, and `resolve/1` applies it. Use it for a
-  function that expands its own entries, such as a refund that splits into
-  refunds that may split again.
+  `fun` is a function of one spec that returns a spec or a non-empty list
+  of alternatives, as `rewrite/2` takes it. The result is a value to give
+  to `rewrite/2` in place of `fun`. Each entry that `fun` produces holds
+  `fun` pending, and generation applies it when it reaches the entry, one
+  level below. Use it for a function that expands its own entries, such as
+  a refund that splits into refunds that may split again. The model must
+  stop the expansion with a `when:`: generation raises for a leaf more than
+  32 levels below its step. A `fun` that is not a function of one argument
+  raises `FunctionClauseError`.
   """
   @spec recurse((t() -> t() | [alternative()])) :: reach()
   def recurse(fun) when is_function(fun, 1), do: %Reach{fun: fun, mode: :recurse}
 
   @doc """
-  Changes the specs of `members` with `fun`, and returns them.
+  Changes the specs of `members` with `fun`, and returns the specs.
 
   `members` is a list of members, taken as `normalize/1` takes it. `fun`
-  receives each spec and returns a spec or a non-empty list of
-  alternatives, and may be wrapped with `once/1` or `recurse/1`. See the
-  module documentation for the alternatives a list may hold.
+  is a function of one spec, or such a function wrapped with `once/1` or
+  `recurse/1`. It receives each spec and returns a spec or a non-empty list
+  of alternatives. See the module documentation for the alternatives a list
+  may hold.
 
   A returned spec replaces the given one and may not change `when:`. A
   returned list leaves the given spec in place and attaches the
@@ -556,8 +586,19 @@ defmodule PropertyDamage.Next.StepSpec do
   to each of its entries, and to the spec itself if one of its alternatives
   is `parent()`. A list returned there sits below that alternative.
 
-  A bare `fun` that would expand an entry of its own result raises,
-  naming `once/1` and `recurse/1`. Every error is an `ArgumentError`.
+  Raises `ArgumentError`:
+
+    * for an invalid member (see `normalize/1`);
+    * when `fun` returns anything but a `%StepSpec{}` or a non-empty list,
+      an empty list included;
+    * when `fun` returns a spec with another `when:`;
+    * for an invalid alternative: the given spec itself (write `parent()`),
+      an unknown key in a keyword list, a weight that is not a positive
+      integer, an entry that is not a command module, `{Module, keyword}`,
+      `parent()` or a spec, or a `shared:` that is neither a map nor a
+      function of one argument;
+    * when a bare `fun` would expand an entry of its own result, naming
+      `once/1` and `recurse/1`.
   """
   @spec rewrite([member()], (t() -> t() | [alternative()]) | reach()) :: [t()]
   def rewrite(members, %Reach{fun: fun, mode: mode}) when is_list(members),

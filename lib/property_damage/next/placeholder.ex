@@ -5,10 +5,13 @@ defmodule PropertyDamage.Next.Placeholder do
   When a simulated event has a field marked `PropertyDamage.external()`,
   generation puts a placeholder there, so later commands can name the value
   before it exists (for example a payment id picked with `member_of/1`). A
-  placeholder is identified by the step that produced the event, the
-  event's index in the step's events (from 0) and the field's path inside
-  the event. At execution PD replaces it with the value at the same place
-  in the real events; the system under test never sees it.
+  placeholder is identified by `step`, the key of the command that produced
+  the event, the event's index in that command's events (from 0) and the
+  field's path inside the event. For a step with alternatives the key is
+  the key of a leaf (see `PropertyDamage.Next.Step`), and for a step
+  without, the step's own key. At execution PD replaces the placeholder
+  with the value at the same place in the real events that command
+  returned; the system under test never sees it.
   """
 
   @enforce_keys [:step, :event_index, :path]

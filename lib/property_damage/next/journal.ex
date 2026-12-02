@@ -119,7 +119,7 @@ defmodule PropertyDamage.Next.Journal do
     :path
   ]
 
-  @doc "Saves `journal` as a binary that `from_binary/1` loads."
+  @doc "Saves `journal` as a binary that `from_binary/2` loads."
   @spec to_binary(t()) :: binary()
   def to_binary(%__MODULE__{} = journal) do
     content = Map.take(journal, [:seed, :max_steps, :entries, :fingerprint])

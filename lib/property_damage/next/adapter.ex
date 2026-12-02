@@ -22,7 +22,7 @@ defmodule PropertyDamage.Next.Adapter do
   `{:yield, continuation}` again. Between the yield and the call, PD may
   run part of a step of the other lane. PD calls each continuation at most
   once, in the process that called `execute/3`, and
-  `PropertyDamage.Next.Runtime.ack/2` sees the same step running as during
+  `PropertyDamage.Next.Runtime.ack/2` sees the same leaf running as during
   `execute/3`. In the prefix, and in a plan without lanes, PD calls the
   continuation right away. Each call of `execute/3` in a lane, the call of
   one leaf, may yield at most `:yields` times (default 1); one more yield
