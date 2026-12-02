@@ -546,7 +546,8 @@ defmodule PropertyDamage.Next.ExpandedStepGenerationTest do
       all_leaves = Enum.flat_map(plan.steps, &leaf_keys/1)
       assert Enum.sort(Map.keys(plan.predicted)) == Enum.sort(all_leaves)
       assert plan.schedule |> Map.keys() |> Enum.sort() == [{1, 1}, {1, 2}]
-      assert Enum.all?(Map.values(plan.schedule), &(length(&1) == 2))
+      # A position per point of each leaf: three leaves, each with yields + 1 points.
+      assert Enum.all?(Map.values(plan.schedule), &(length(&1) == 3 * 2))
     end
   end
 end
