@@ -52,7 +52,17 @@ defmodule PropertyDamage.Next.Plan do
   `nullable` holds the placeholders the system may answer `nil` for: those
   generation put where the simulator's event held
   `PropertyDamage.maybe_external()`. A real `nil` for any other placeholder
-  differs from its prediction.
+  differs from its prediction. For a leaf whose simulator listed outcomes,
+  they are those of the outcome the leaf assumes.
+
+  `outcomes` maps the key of each leaf whose simulator returned
+  `PropertyDamage.Next.outcomes/1` to the outcomes it listed, in the listed
+  order, each as `%{events: events, nullable: placeholders}`: its events as
+  `predicted` holds them, and the placeholders of its own that the system
+  may answer `nil` for. The leaf's entry in `predicted` is the outcome it
+  assumes: the one the journal records under `{leaf_key, :outcome}`, the
+  first listed when it records none. A leaf whose simulator returned a
+  plain list has no key here.
   """
 
   alias PropertyDamage.Next.{Engine.Dependent, Journal, Step}
@@ -65,7 +75,8 @@ defmodule PropertyDamage.Next.Plan do
             eligible: [],
             schedule: %{},
             predicted: %{},
-            nullable: MapSet.new()
+            nullable: MapSet.new(),
+            outcomes: %{}
 
   @type t :: %__MODULE__{
           steps: [Step.t()],
@@ -77,6 +88,11 @@ defmodule PropertyDamage.Next.Plan do
             {1, pos_integer()} => [non_neg_integer()] | [{non_neg_integer(), non_neg_integer()}]
           },
           predicted: %{term() => [struct()]},
-          nullable: MapSet.t(PropertyDamage.Next.Placeholder.t())
+          nullable: MapSet.t(PropertyDamage.Next.Placeholder.t()),
+          outcomes: %{
+            term() => [
+              %{events: [struct()], nullable: MapSet.t(PropertyDamage.Next.Placeholder.t())}
+            ]
+          }
         }
 end

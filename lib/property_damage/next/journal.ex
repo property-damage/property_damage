@@ -34,17 +34,23 @@ defmodule PropertyDamage.Next.Journal do
   spec list changed is refused through the fingerprint; a changed generator
   is not detected, and the engine fits or redraws the values stored for it.
 
-  Format version 3 records a StreamData value with its path in the
+  Format version 4 records a StreamData value with its path in the
   generator's shrink tree, `{:stream_data, value, path}`, may hold an
-  empty pick `{:empty}` for a slot that yields no step, and may hold an
+  empty pick `{:empty}` for a slot that yields no step, may hold an
   entry of `PropertyDamage.Next.Engine.StreamDataSource`,
-  `{:source, value, positions}`. Versions 1 and 2 are refused. A member entry may
+  `{:source, value, positions}`, and may hold the outcome a leaf took. An
+  outcome entry sits under `{leaf_key, :outcome}` and is a bare positive
+  integer: the index, counted from 1 in the listed order, of the outcome
+  the leaf's simulator listed with `PropertyDamage.Next.outcomes/1` that
+  the system took, when it was not the first. No entry means the first.
+  Generation assumes the recorded outcome, so a journal saved from a run
+  rebuilds the plan as it ran. Versions 1, 2 and 3 are refused. A member entry may
   hold a mint marker that the model read back from its predicted state,
   with the stamp generation gave it.
 
   `lanes` is `nil` for a plan whose steps run one after another, and
   `%{count: 2, steps: lane_steps, yields: yields}` for a plan with two
-  lanes (see `PropertyDamage.Next.plan/3`). Format version 3 may carry this
+  lanes (see `PropertyDamage.Next.plan/3`). Format version 4 may carry this
   field: a binary without it is a one-lane journal, so every binary saved
   before the field existed loads as one. A two-lane journal also holds the
   schedule entries of its lane-1 steps (see `PropertyDamage.Next.Plan` for
@@ -54,7 +60,7 @@ defmodule PropertyDamage.Next.Journal do
   alternatives: two integers per point `n` of the step's leaves, numbered
   from 1 across its leaves in run order, the lane-2 slot under
   `{{1, slot}, :schedule, {n, 0}}` and the offset under
-  `{{1, slot}, :schedule, {n, 1}}`. Both forms load in format version 3.
+  `{{1, slot}, :schedule, {n, 1}}`. Both forms load in format version 4.
   The first form is the one PD wrote for every two-lane journal before
   each leaf had its own points; rebuilding a plan of a model with
   alternatives from a journal that holds it raises `ArgumentError`, since
@@ -68,7 +74,7 @@ defmodule PropertyDamage.Next.Journal do
   as a step's do. A pick is an ordinary member entry whose value is the
   index of the alternative picked, counted from 0, drawn among the offered
   alternatives with each repeated as many times as its weight, so lowering
-  it moves toward the first alternative. Format version 3 saves and loads
+  it moves toward the first alternative. Format version 4 saves and loads
   these entries. A plain value of a command's generator map draws nothing
   and has no entry.
 
@@ -97,13 +103,13 @@ defmodule PropertyDamage.Next.Journal do
   @type t :: %__MODULE__{
           seed: integer(),
           max_steps: non_neg_integer() | nil,
-          entries: %{term() => tuple()},
+          entries: %{term() => tuple() | pos_integer()},
           fingerprint: binary() | nil,
           lanes: lanes()
         }
 
   @format :property_damage_next_journal
-  @version 3
+  @version 4
   @own_modules [Gen, Dependent, Placeholder, Mint, Range]
   @entry_atoms [
     :pick,
@@ -119,7 +125,8 @@ defmodule PropertyDamage.Next.Journal do
     :count,
     :steps,
     :yields,
-    :path
+    :path,
+    :outcome
   ]
 
   @doc "Saves `journal` as a binary that `from_binary/2` loads."

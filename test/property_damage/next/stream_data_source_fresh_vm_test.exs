@@ -67,12 +67,12 @@ defmodule PropertyDamage.Next.StreamDataSourceFreshVmTest do
     %{peer: peer}
   end
 
-  test "a journal of this engine is saved as version 3, loads in a fresh VM and rebuilds the identical plan",
+  test "a journal of this engine is saved as version 4, loads in a fresh VM and rebuilds the identical plan",
        %{peer: peer} do
     journal = Next.plan(@source_kinds, 5, max_steps: 6, engine: StreamDataSource).journal
     binary = Journal.to_binary(journal)
 
-    assert {@format, 3, _content} = :erlang.binary_to_term(binary)
+    assert {@format, 4, _content} = :erlang.binary_to_term(binary)
 
     tags = journal.entries |> Map.values() |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.sort()
     assert tags == [:pick, :source]

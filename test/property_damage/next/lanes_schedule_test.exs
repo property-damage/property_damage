@@ -218,7 +218,7 @@ defmodule PropertyDamage.Next.LanesScheduleTest do
         lanes: %{count: 2, steps: 1, yields: 1}
       }
 
-      binary = :erlang.term_to_binary({:property_damage_next_journal, 3, content})
+      binary = :erlang.term_to_binary({:property_damage_next_journal, 4, content})
       remote = :peer.call(peer, Journal, :from_binary, [binary], 60_000)
 
       assert Lanes.get(remote, :lanes) == %{count: 2, steps: 1, yields: 1}
