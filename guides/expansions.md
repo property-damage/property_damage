@@ -493,8 +493,9 @@ more than 32 levels below its step.
 `recurse(fun)` applies `fun` to every entry it returned, whatever the
 entry's command. In a model whose sequences hold entries of other
 commands, `fun` needs a clause for each command it can meet. A clause
-that returns its spec unchanged leaves that entry as it is. If no
-clause matches, generation raises `FunctionClauseError`.
+that returns its spec unchanged leaves that spec or entry as it is. If
+no clause matches, generation raises `FunctionClauseError`. In a level
+that expands an entry, `parent` is that entry's drawn command.
 
 <!-- pd-doc-verify: runnable -->
 ```elixir
@@ -830,7 +831,8 @@ Every leaf of a lane step is a point of that schedule. The other lane may
 run between two leaves of one step. Inside one leaf, your adapter may
 also return `{:yield, continuation}` to mark a place where the other lane
 may run; PD calls `continuation` later to finish the leaf. Each leaf may
-yield at most `:yields` times (default 1). See
+yield at most `:yields` times (default 1). In the prefix, and in a plan
+with one lane, PD calls the continuation right away. See
 `PropertyDamage.Next.Adapter` for the rules of a yield.
 
 Both lanes run against the one context that the adapter's `setup/2`
