@@ -12,7 +12,7 @@ defmodule PropertyDamage.Next.Test.LayerJournal do
 
     # A plain generator assign on payments.
     def tenant(%StepSpec{command: Pay} = spec),
-      do: StepSpec.assign(spec, :tenant, Gen.integer(1..9))
+      do: StepSpec.merge(spec, assigns: %{tenant: Gen.integer(1..9)})
 
     def tenant(spec), do: spec
 
@@ -27,7 +27,7 @@ defmodule PropertyDamage.Next.Test.LayerJournal do
 
     # A second assign-only layer.
     def delay(%StepSpec{command: Pay} = spec),
-      do: StepSpec.assign(spec, :delay, Gen.boolean())
+      do: StepSpec.merge(spec, assigns: %{delay: Gen.boolean()})
 
     def delay(spec), do: spec
 
@@ -49,7 +49,10 @@ defmodule PropertyDamage.Next.Test.LayerJournal do
 
     alias PropertyDamage.Next.Test.LayerJournal.Layers
 
-    def steps, do: StepSpec.transform(Model.steps(), [&Layers.tenant/1, &Layers.hint/1])
+    def steps do
+      Model.steps() |> StepSpec.rewrite(&Layers.tenant/1) |> StepSpec.rewrite(&Layers.hint/1)
+    end
+
     def simulator, do: Model.simulator()
     def command_sequence_projection, do: Model.command_sequence_projection()
     def check_projections, do: Model.check_projections()
@@ -71,7 +74,7 @@ defmodule PropertyDamage.Next.Test.LayerJournal do
       use PropertyDamage.Next.Model
 
       @funs funs
-      def steps, do: StepSpec.transform(Model.steps(), @funs)
+      def steps, do: Enum.reduce(@funs, Model.steps(), &StepSpec.rewrite(&2, &1))
       def simulator, do: Model.simulator()
       def command_sequence_projection, do: Model.command_sequence_projection()
       def check_projections, do: Model.check_projections()

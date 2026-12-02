@@ -48,8 +48,8 @@ defmodule PropertyDamage.Next.Test.Scheme.Pay do
 
   defstruct [:amount, :idempotency_key]
 
-  def generator(_state, _fields),
-    do: %{amount: integer(1..1_000), idempotency_key: mint_per_run(:uuid)}
+  def generator(_state, fields),
+    do: Map.merge(%{amount: integer(1..1_000), idempotency_key: mint_per_run(:uuid)}, fields)
 end
 
 defmodule PropertyDamage.Next.Test.Scheme.Refund do

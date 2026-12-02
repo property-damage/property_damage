@@ -55,8 +55,8 @@ defmodule PropertyDamage.Next.ReportExtrasTest do
     def steps do
       [F.Plain]
       |> StepSpec.normalize()
-      |> StepSpec.transform(fn spec ->
-        StepSpec.assign(spec, :retry, StreamData.constant(true))
+      |> StepSpec.rewrite(fn spec ->
+        StepSpec.merge(spec, assigns: %{retry: StreamData.constant(true)})
       end)
     end
 
@@ -87,7 +87,7 @@ defmodule PropertyDamage.Next.ReportExtrasTest do
   end
 
   test "an anonymous layer is named by its module and function" do
-    [spec] = StepSpec.transform(StepSpec.normalize([F.Plain]), fn spec -> spec end)
+    [spec] = StepSpec.rewrite([F.Plain], fn spec -> spec end)
 
     assert [%{layer: name, specs_changed: 0}] = Report.layers([spec])
     assert name =~ "anonymous function in #{inspect(__MODULE__)}"

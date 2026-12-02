@@ -15,8 +15,8 @@ defmodule PropertyDamage.Next.Report do
     * `kept` - the sites where PD's engine drew a dependent StreamData
       generator it cannot fit (see `PropertyDamage.Next.Plan`)
     * `layers` - one `%{layer: name, specs_changed: n}` per function applied
-      to the model's specs by `PropertyDamage.Next.StepSpec.transform/2` or
-      `rewrite/2`, in application order. A layer that matched nothing
+      to the model's specs by `PropertyDamage.Next.StepSpec.rewrite/2`, in
+      application order. A layer that matched nothing
       shows `specs_changed: 0`, which is how a misspelled layer shows up. The
       name is `"Mod.fun/arity"` for a captured function
     * `never_drawn` - one `%{spec: id, command: module, reason: reason}` for

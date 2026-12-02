@@ -9,7 +9,7 @@ defmodule PropertyDamage.Next.Journal do
   gives back its value, and a key with no entry draws afresh from the seed.
 
   The fingerprint covers each spec's command module, position and weight,
-  and the keys of its recorded changes and assigns. For a
+  and the keys of its assigns. For a
   spec with alternatives it also covers each alternative, recursively: its
   weight, whether it has a `when:` and a `shared:`, and its entries, with
   each entry's command module, name (`as:`), whether it is a `parent()`
@@ -180,12 +180,11 @@ defmodule PropertyDamage.Next.Journal do
 
   # A spec with none of the newer parts describes as it did before they
   # existed, so a journal saved on such a model keeps its fingerprint. The
-  # empty list stands where the keys of the removed command options were,
-  # and keeps that shape.
+  # two empty lists stand where the keys of the removed command options and
+  # of the removed command changes were, and keep that shape.
   defp describe(%StepSpec{} = spec) do
     base =
-      {spec.command, spec.id, spec.weight, [], Enum.map(spec.changes, &change_key/1),
-       spec.assigns |> Map.keys() |> Enum.sort()}
+      {spec.command, spec.id, spec.weight, [], [], spec.assigns |> Map.keys() |> Enum.sort()}
 
     case describe_parts(spec) do
       [] -> base
@@ -216,9 +215,6 @@ defmodule PropertyDamage.Next.Journal do
   defp values_shape(nil), do: nil
   defp values_shape(%{} = map), do: {:map, map |> Map.keys() |> Enum.sort()}
   defp values_shape(fun) when is_function(fun), do: :function
-
-  defp change_key({:put, field, _generator}), do: {:put, field}
-  defp change_key({:update, _fun}), do: :update
 
   # Modules load on first use, so in a fresh VM even PD's own atoms may not
   # exist yet. Loading the modules whose terms entries hold creates the atoms

@@ -19,7 +19,7 @@ defmodule PropertyDamage.Next.LayersTest do
 
     # Payments are small, so refunds are small too.
     def small_payments(%StepSpec{command: Pay} = spec),
-      do: StepSpec.put_command_field(spec, :amount, Gen.integer(2..20))
+      do: StepSpec.merge(spec, fields: %{amount: Gen.integer(2..20)})
 
     def small_payments(spec), do: spec
 
@@ -35,8 +35,11 @@ defmodule PropertyDamage.Next.LayersTest do
     alias PropertyDamage.Next.StepSpec
     alias PropertyDamage.Next.Test.Scheme.Model
 
-    def steps,
-      do: StepSpec.transform(Model.steps(), [&Layers.wide_refunds/1, &Layers.small_payments/1])
+    def steps do
+      Model.steps()
+      |> StepSpec.rewrite(&Layers.wide_refunds/1)
+      |> StepSpec.rewrite(&Layers.small_payments/1)
+    end
 
     def simulator, do: Model.simulator()
     def command_sequence_projection, do: Model.command_sequence_projection()
@@ -46,7 +49,7 @@ defmodule PropertyDamage.Next.LayersTest do
   describe "a layer that changes when:" do
     test "raises, naming the layer, because a function has no identity to match on" do
       error =
-        Terms.raised(fn -> StepSpec.transform(Model.steps(), &Layers.other_when/1) end)
+        Terms.raised(fn -> StepSpec.rewrite(Model.steps(), &Layers.other_when/1) end)
 
       assert %ArgumentError{} = error
       assert Exception.message(error) =~ "when:"
@@ -54,7 +57,7 @@ defmodule PropertyDamage.Next.LayersTest do
     end
 
     test "does not raise when the layer leaves when: as it was" do
-      specs = StepSpec.transform(Model.steps(), &Layers.wide_refunds/1)
+      specs = StepSpec.rewrite(Model.steps(), &Layers.wide_refunds/1)
 
       assert Enum.map(specs, & &1.when) == Enum.map(Model.steps(), & &1.when)
     end

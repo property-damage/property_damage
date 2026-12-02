@@ -26,22 +26,22 @@ defmodule Corpus.Next.Scheme.DepthModel do
       ])
 
     [
-      StepSpec.put_command_field(pay, :amount, Gen.integer(1..10)),
-      StepSpec.update_command(refund, &mostly_one/2)
+      StepSpec.merge(pay, fields: %{amount: Gen.integer(1..10)}),
+      StepSpec.merge(refund, fields: &mostly_one/1)
     ]
   end
 
   # The amount depends on the drawn payment's balance and mixes two
   # generators by weight, which no PD description can say, so it is a
   # StreamData generator returned by a from/2 function.
-  defp mostly_one(fields, state) do
-    amount =
-      Command.from(:payment_id, fn id ->
-        balance = state.payments[id].expected
-        Gen.frequency([{4, Gen.constant(1)}, {1, Gen.integer(1..balance)}])
-      end)
-
-    Map.put(fields, :amount, amount)
+  defp mostly_one(%{state: state}) do
+    %{
+      amount:
+        Command.from(:payment_id, fn id ->
+          balance = state.payments[id].expected
+          Gen.frequency([{4, Gen.constant(1)}, {1, Gen.integer(1..balance)}])
+        end)
+    }
   end
 
   def command_sequence_projection, do: Projection

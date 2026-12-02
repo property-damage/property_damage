@@ -387,7 +387,9 @@ defmodule PropertyDamage.Next.Test.Lanes.Ack.Model do
   def steps do
     [Alpha, Beta]
     |> StepSpec.normalize()
-    |> Enum.map(&StepSpec.assign(&1, assign_of(&1.command), StreamData.constant(true)))
+    |> Enum.map(
+      &StepSpec.merge(&1, assigns: %{assign_of(&1.command) => StreamData.constant(true)})
+    )
   end
 
   def assign_of(Alpha), do: :alpha

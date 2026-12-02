@@ -51,7 +51,7 @@ defmodule PropertyDamage.Next.IgnoredAssignsFunctionKeysTest do
         StepSpec.normalize([
           {F.Plain, assigns: %{retry: Gen.member_of([true])}}
         ])
-        |> StepSpec.transform(
+        |> StepSpec.rewrite(
           &StepSpec.merge(&1, assigns: fn _ -> %{echo: Gen.member_of([true])} end)
         )
 

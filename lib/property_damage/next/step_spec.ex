@@ -4,10 +4,9 @@ defmodule PropertyDamage.Next.StepSpec do
 
   A spec holds a command module (an atom; PD builds a struct of it only at
   a draw), a weight, an optional `when:` predicate on the predicted state,
-  the fields the module's `generator/2` receives (`fields`), the assigns
-  for the ports, and command changes recorded by layers. PD sets
-  `id` to the spec's position in the model's list, counted from 1, when it
-  loads the model; a model never writes an id.
+  the fields the module's `generator/2` receives (`fields`), and the assigns
+  for the ports. PD sets `id` to the spec's position in the model's list,
+  counted from 1, when it loads the model; a model never writes an id.
 
   ## Members
 
@@ -27,8 +26,9 @@ defmodule PropertyDamage.Next.StepSpec do
 
   ## Changing specs
 
-  `rewrite/2` is the one operation that changes specs. It gives each spec to
-  a function, which returns either a spec or a list of alternatives:
+  `merge/2` is the one function that sets fields and assigns on a spec, and
+  `rewrite/2` is the one operation that changes specs. `rewrite/2` gives each
+  spec to a function, which returns either a spec or a list of alternatives:
 
       StepSpec.rewrite([Pay, Refund], fn
         %StepSpec{command: Pay} -> [parent(), [{Authorize, []}, {Capture, []}]]
@@ -37,8 +37,9 @@ defmodule PropertyDamage.Next.StepSpec do
 
   A returned spec replaces the given one. It may not change `when:`. The
   spec records the function in its `history`, marked `:changed` or
-  `:unchanged`, as `transform/2` does, so a run report counts it the same
-  way.
+  `:unchanged`, so a run report counts the specs each function changed. A
+  function that changes no spec does not raise. Chain calls to apply several
+  functions in order.
 
   A returned list holds the alternatives of the given spec, which stays one
   spec: PD attaches the alternatives to it, in the order returned, in its
@@ -93,6 +94,11 @@ defmodule PropertyDamage.Next.StepSpec do
   `merge/2` sets `fields:` and `assigns:` on a spec. `weight:`, `when:` and
   `as:` raise there.
 
+  A command whose module defines `generator/1` takes no fields. Nothing
+  outside a command changes the map its generator returns: a step reaches
+  that map only through `fields:`, which the command's `generator/2` merges
+  over its own map.
+
   ## Later functions, `once/1` and `recurse/1`
 
   A function given to a later `rewrite/2` applies to every leaf that earlier
@@ -114,10 +120,6 @@ defmodule PropertyDamage.Next.StepSpec do
   To learn which it does, `rewrite/2` calls it once on such a spec. A list it
   returns there expands the spec where it runs as it is, through a
   `parent()` alternative, and is dropped for a spec without one.
-
-  Layers change specs with the verbs of this module and `transform/2`.
-  A command change is recorded on the spec and applied at each draw, in the
-  order it was recorded.
 
   ## Generation
 
@@ -154,7 +156,6 @@ defmodule PropertyDamage.Next.StepSpec do
     when: nil,
     assigns: %{},
     assign_funs: [],
-    changes: [],
     history: [],
     fields: nil,
     as: nil,
@@ -214,8 +215,6 @@ defmodule PropertyDamage.Next.StepSpec do
     defstruct [:spec, :carried]
   end
 
-  @type change :: {:put, atom(), term()} | {:update, (map(), term() -> map())}
-
   @typedoc "A member of a model's `steps/0`."
   @type member :: module() | {module(), keyword()} | t()
 
@@ -236,7 +235,6 @@ defmodule PropertyDamage.Next.StepSpec do
           when: (term() -> as_boolean(term())) | nil,
           assigns: %{atom() => term()},
           assign_funs: [(struct() -> map())],
-          changes: [change()],
           history: [{function(), :changed | :unchanged}],
           fields: map() | function() | nil,
           as: atom() | nil,
@@ -308,13 +306,15 @@ defmodule PropertyDamage.Next.StepSpec do
   @doc """
   Sets `fields:` and `assigns:` on `spec` and returns the spec.
 
-  `keyword` takes `fields:` and `assigns:`. `fields:` is a map from field name to value or generator, or a function
-  of PD's map, or of PD's map and the earlier named entries. A map merges
-  into a map the spec already has; any other value replaces the earlier
-  one. A key that is not a field of the command's struct raises, and so
-  does `fields:` on a command module that defines `generator/1`.
-  `assigns:` is a map from key to generator, checked as `assign/3` checks
-  each, or a function of the drawn command that returns such a map. A map
+  This is the one function that sets fields and assigns on a spec.
+  `keyword` takes `fields:` and `assigns:`. `fields:` is a map from field
+  name to value or generator, or a function of PD's map, or of PD's map and
+  the earlier named entries. PD hands it to the command's `generator/2`,
+  which merges it over its own map. A map merges into a map the spec already
+  has; any other value replaces the earlier one. A key that is not a field of
+  the command's struct raises, and so does `fields:` on a command module that
+  defines `generator/1`. `assigns:` is a map from key to generator or mint
+  marker, or a function of the drawn command that returns such a map. A map
   sets its keys. A function adds to the functions the spec already has: at
   a draw PD calls each in order, and the later one wins a key they share.
 
@@ -385,7 +385,8 @@ defmodule PropertyDamage.Next.StepSpec do
   defp put_assigns(spec, value) when is_map(value) and not is_struct(value) do
     Enum.reduce(value, spec, fn
       {key, generator}, acc when is_atom(key) ->
-        assign(acc, key, generator)
+        accepted!(generator, "the assign #{inspect(key)}")
+        %{acc | assigns: Map.put(acc.assigns, key, generator)}
 
       {key, _generator}, _acc ->
         raise ArgumentError,
@@ -441,98 +442,12 @@ defmodule PropertyDamage.Next.StepSpec do
     end
   end
 
-  # --- Assigns: data for the ports, one key per call.
+  # --- Notes on what a function did
 
-  @doc """
-  Sets the assign `key` to `generator`.
-
-  The generator is drawn at each draw of the step under its own journal
-  key. A mint marker is also accepted. A value that is not a generator
-  raises here, naming the key.
-  """
-  @spec assign(t(), atom(), term()) :: t()
-  def assign(%__MODULE__{} = spec, key, generator) when is_atom(key) do
-    accepted!(generator, "StepSpec.assign/3, key #{inspect(key)}")
-    %{spec | assigns: Map.put(spec.assigns, key, generator)}
-  end
-
-  @doc "Sets each assign of `keyword`, as `assign/3` does."
-  @spec merge_assigns(t(), keyword()) :: t()
-  def merge_assigns(%__MODULE__{} = spec, keyword) when is_list(keyword),
-    do: Enum.reduce(keyword, spec, fn {key, generator}, acc -> assign(acc, key, generator) end)
-
-  # --- The command: changes recorded now, applied at each draw.
-
-  @doc """
-  Records that `field` of the command is drawn from `generator`.
-
-  A field the command's struct does not have, or a value that is not a
-  generator, raises here.
-  """
-  @spec put_command_field(t(), atom(), term()) :: t()
-  def put_command_field(%__MODULE__{command: module} = spec, field, generator) do
-    field!(module, field)
-    accepted!(generator, "StepSpec.put_command_field/3, field #{inspect(field)}")
-    record(spec, {:put, field, generator})
-  end
-
-  @doc "Records each field of `keyword`, as `put_command_field/3` does."
-  @spec merge_command_fields(t(), keyword()) :: t()
-  def merge_command_fields(%__MODULE__{} = spec, keyword) when is_list(keyword),
-    do: Enum.reduce(keyword, spec, fn {field, gen}, acc -> put_command_field(acc, field, gen) end)
-
-  @doc """
-  Records a change that reads the state, for what the other verbs cannot say.
-
-  At each draw `fun` receives the map of field generators and the predicted
-  state, and returns the new map.
-  """
-  @spec update_command(t(), (map(), term() -> map())) :: t()
-  def update_command(%__MODULE__{} = spec, fun) when is_function(fun, 2),
-    do: record(spec, {:update, fun})
-
-  defp record(spec, change), do: %{spec | changes: spec.changes ++ [change]}
-
-  # --- Layers
-
-  @doc """
-  Applies a layer, or each layer of a list in order, to every spec.
-
-  A layer is a function from one spec to one spec; `specs` is a list of
-  `%StepSpec{}` and anything else raises. A result that is not a
-  `%StepSpec{}` raises, naming the function.
-
-  A layer may match a spec on its command module, weight, fields or
-  assigns. It never matches or replaces `when:`: a function has no usable
-  identity to match on, and a replaced predicate would silently change which
-  steps are eligible. A layer that returns a spec with a different `when:`
-  raises, naming the function. A layer that changes no spec
-  does not raise; each spec records every layer in its `history`, marked
-  `:changed` or `:unchanged`, so a report can count the specs each layer
-  changed.
-  """
-  @spec transform([t()], (t() -> t()) | [(t() -> t())]) :: [t()]
-  def transform(specs, funs) when is_list(specs) and is_list(funs),
-    do: Enum.reduce(funs, specs, &transform(&2, &1))
-
-  def transform(specs, fun) when is_list(specs) and is_function(fun, 1) do
-    Enum.each(specs, &spec!(&1, "the input of StepSpec.transform/2"))
-
-    Enum.map(specs, fn spec ->
-      spec |> fun.() |> spec!(fun) |> keeps_when!(spec, fun, :transform) |> note_layer(spec, fun)
-    end)
-  end
-
-  defp keeps_when!(%__MODULE__{when: kept} = result, %__MODULE__{when: kept}, _fun, _caller),
+  defp keeps_when!(%__MODULE__{when: kept} = result, %__MODULE__{when: kept}, _fun),
     do: result
 
-  defp keeps_when!(%__MODULE__{}, %__MODULE__{command: command}, fun, :transform) do
-    raise ArgumentError,
-          "the layer #{inspect(fun)} given to StepSpec.transform/2 changed the when: of the " <>
-            "spec for #{inspect(command)}; a layer never changes when:"
-  end
-
-  defp keeps_when!(%__MODULE__{}, %__MODULE__{command: command}, fun, :rewrite) do
+  defp keeps_when!(%__MODULE__{}, %__MODULE__{command: command}, fun) do
     raise ArgumentError,
           "the function #{inspect(fun)} given to StepSpec.rewrite/2 changed the when: of the " <>
             "spec for #{inspect(command)}; a function never changes when:"
@@ -795,7 +710,7 @@ defmodule PropertyDamage.Next.StepSpec do
 
     case fun.(received) do
       %__MODULE__{} = result ->
-        {:spec, result |> unstamp() |> keeps_when!(spec, fun, :rewrite) |> note_layer(spec, fun)}
+        {:spec, result |> unstamp() |> keeps_when!(spec, fun) |> note_layer(spec, fun)}
 
       [] ->
         raise ArgumentError,
@@ -925,18 +840,6 @@ defmodule PropertyDamage.Next.StepSpec do
 
   # --- Checks
 
-  defp spec!(%__MODULE__{} = spec, _source), do: spec
-
-  defp spec!(other, fun) when is_function(fun) do
-    raise ArgumentError,
-          "the layer #{inspect(fun)} given to StepSpec.transform/2 returned " <>
-            "#{inspect(other)}, not a %StepSpec{}"
-  end
-
-  defp spec!(other, source) do
-    raise ArgumentError, "#{source} must be a list of %StepSpec{}, got: #{inspect(other)}"
-  end
-
   defp command_module!(module) do
     if Command.command_module?(module) do
       module
@@ -944,15 +847,6 @@ defmodule PropertyDamage.Next.StepSpec do
       raise ArgumentError,
             "#{inspect(module)} is not a command module: a step's command must " <>
               "use PropertyDamage.Next.Command"
-    end
-  end
-
-  defp field!(module, field) do
-    if is_atom(field) and field != :__struct__ and Map.has_key?(module.__struct__(), field) do
-      field
-    else
-      raise ArgumentError,
-            "#{inspect(module)} has no field #{inspect(field)}, so a layer cannot set it"
     end
   end
 

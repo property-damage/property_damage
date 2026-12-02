@@ -17,10 +17,12 @@ defmodule PropertyDamage.Next.AssignAcksTest do
     @moduledoc false
     alias PropertyDamage.Next.StepSpec
 
-    def retry(spec), do: StepSpec.assign(spec, :retry, StreamData.constant(true))
-    def never_retry(spec), do: StepSpec.assign(spec, :retry, StreamData.constant(false))
-    def delay(spec), do: StepSpec.assign(spec, :delay, StreamData.constant(true))
-    def secret(spec), do: StepSpec.assign(spec, :secret, StreamData.constant({:secret, 9137}))
+    def retry(spec), do: StepSpec.merge(spec, assigns: %{retry: StreamData.constant(true)})
+    def never_retry(spec), do: StepSpec.merge(spec, assigns: %{retry: StreamData.constant(false)})
+    def delay(spec), do: StepSpec.merge(spec, assigns: %{delay: StreamData.constant(true)})
+
+    def secret(spec),
+      do: StepSpec.merge(spec, assigns: %{secret: StreamData.constant({:secret, 9137})})
   end
 
   defmodule RetryModel do
@@ -31,7 +33,7 @@ defmodule PropertyDamage.Next.AssignAcksTest do
     alias PropertyDamage.Next.StepSpec
     alias PropertyDamage.Next.Test.Fixtures, as: F
 
-    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.transform(&Layers.retry/1)
+    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.rewrite(&Layers.retry/1)
     def simulator, do: F.NullSimulator
     def command_sequence_projection, do: F.EmptyProjection
   end
@@ -44,7 +46,7 @@ defmodule PropertyDamage.Next.AssignAcksTest do
     alias PropertyDamage.Next.StepSpec
     alias PropertyDamage.Next.Test.Fixtures, as: F
 
-    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.transform(&Layers.never_retry/1)
+    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.rewrite(&Layers.never_retry/1)
     def simulator, do: F.NullSimulator
     def command_sequence_projection, do: F.EmptyProjection
   end
@@ -61,7 +63,8 @@ defmodule PropertyDamage.Next.AssignAcksTest do
       do:
         [F.Plain]
         |> StepSpec.normalize()
-        |> StepSpec.transform([&Layers.retry/1, &Layers.delay/1])
+        |> StepSpec.rewrite(&Layers.retry/1)
+        |> StepSpec.rewrite(&Layers.delay/1)
 
     def simulator, do: F.NullSimulator
     def command_sequence_projection, do: F.EmptyProjection
@@ -75,7 +78,7 @@ defmodule PropertyDamage.Next.AssignAcksTest do
     alias PropertyDamage.Next.StepSpec
     alias PropertyDamage.Next.Test.Fixtures, as: F
 
-    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.transform(&Layers.delay/1)
+    def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.rewrite(&Layers.delay/1)
     def simulator, do: F.NullSimulator
     def command_sequence_projection, do: F.EmptyProjection
   end
@@ -358,7 +361,7 @@ defmodule PropertyDamage.Next.AssignAcksTest do
       alias PropertyDamage.Next.StepSpec
       alias PropertyDamage.Next.Test.Fixtures, as: F
 
-      def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.transform(&Layers.secret/1)
+      def steps, do: [F.Plain] |> StepSpec.normalize() |> StepSpec.rewrite(&Layers.secret/1)
       def simulator, do: PropertyDamage.Next.AssignAcksTest.RecordingSimulator
       def command_sequence_projection, do: PropertyDamage.Next.AssignAcksTest.RecordingProjection
     end
