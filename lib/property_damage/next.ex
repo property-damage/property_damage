@@ -77,8 +77,7 @@ defmodule PropertyDamage.Next do
     dependent_stream_data: :warn,
     lanes: 1,
     lane_steps: nil,
-    yields: nil,
-    compare_events: false
+    yields: nil
   ]
   @replay_opts [
     :model,
@@ -90,8 +89,7 @@ defmodule PropertyDamage.Next do
     dependent_stream_data: :warn,
     lanes: 1,
     lane_steps: nil,
-    yields: nil,
-    compare_events: false
+    yields: nil
   ]
 
   @doc """
@@ -188,18 +186,24 @@ defmodule PropertyDamage.Next do
   command; a projection named in both roles folds and checks once. A
   failing leaf fails the run at its step.
 
-  With `compare_events: true`, PD also compares each leaf's real events
-  with the events the model's simulator predicted for it, after the leaf
-  completes and before the checks run: the count, the module at each
-  position, then every field with `==`, recursively through structs, maps,
-  lists and tuples. A field whose prediction holds a placeholder (a value
-  marked `PropertyDamage.external()`) equals only the real value that
-  placeholder stands for, so a system that answers with a value minted for
-  another command differs. A stamped mint marker equals only the value PD
-  sent for it. A difference fails the run at the leaf's step with
-  `{:events_differ, leaf_key, predicted, real}` (see
+  PD always compares each leaf's real events with the events the model's
+  simulator predicted for it, after the leaf completes and before the
+  checks run: the count, the module at each position, then every field
+  with `==`, recursively through structs, maps, lists and tuples. A field
+  whose prediction holds a placeholder (a value marked
+  `PropertyDamage.external()` or `PropertyDamage.maybe_external()`) equals
+  only the real value that placeholder stands for, so a system that answers
+  with a value minted for another command differs. A real `nil` for a field
+  marked `external()` differs too, at the leaf that should have minted it;
+  a real `nil` for a field marked `maybe_external()` passes, and a later
+  command that picks the value is sent `nil`. A stamped mint marker equals
+  only the value PD sent for it. A difference fails the run at the leaf's
+  step with `{:events_differ, leaf_key, predicted, real}` (see
   `PropertyDamage.Next.Failure`). This finds a fault the model holds no
-  check for, as long as the simulator predicts the events that show it.
+  check for, as long as the simulator predicts the events that show it;
+  when the predicted and the real events differ, either the system or the
+  simulator is wrong. A leaf whose call fails is not compared, and leaves
+  inside lanes are not compared yet.
 
   With `lanes: 2`, the prefix steps run first, each to completion, and
   then the two lanes' steps run interleaved as the plan's schedule says,
@@ -210,9 +214,9 @@ defmodule PropertyDamage.Next do
   completes, so leaves of the two lanes fold in the order they complete.
   The checks see the real events only; a model meant for lanes states
   bounds over the folded state rather than comparing a step with its
-  lane's prediction. `compare_events: true` compares the leaves of the
-  prefix and nothing inside the lanes, since each lane is predicted as if
-  the other did not run.
+  lane's prediction. The comparison covers the leaves of the prefix; the
+  leaves inside the lanes are not compared yet, since each lane is
+  predicted as if the other did not run.
 
   Returns `{:ok, report}` when every plan passed, or
   `{:error, %PropertyDamage.Next.Failure{}}` for the first plan that
@@ -261,7 +265,7 @@ defmodule PropertyDamage.Next do
   or for a difference of events the same kind of difference (the count of
   events, the module of an event, or its fields), at the same step or an
   earlier one; a difference at another leaf of the same step is at the
-  same step. The shrink's executions compare events when the run does.
+  same step. The shrink's executions compare events as the run does.
   The same run gives the same final plan and the same number of shrink
   runs.
 
@@ -300,9 +304,6 @@ defmodule PropertyDamage.Next do
       further
     * `:dependent_stream_data` - `:warn` (default) or `:raise`, as for
       `plan/3`
-    * `:compare_events` - whether to compare each leaf's real events with
-      its predicted ones, as above (default `false`). Any value other than
-      a boolean raises `ArgumentError`
 
   An adapter that acknowledges an assign its step did not set raises
   `PropertyDamage.Next.AcknowledgedUnsetAssignError` out of this function;
@@ -328,12 +329,11 @@ defmodule PropertyDamage.Next do
     max_shrink_runs = max_shrink_runs!(opts[:max_shrink_runs])
     mode!(opts[:dependent_stream_data])
     never_drawn!(opts[:never_drawn])
-    compare = compare_events!(opts[:compare_events])
     specs = Model.specs!(model)
     ignored = ignored!(opts[:ignored_assigns], specs)
     projections = Checks.load!(model)
     table = AssignCounts.new()
-    execution_opts = [ignored: ignored, compare_events: compare]
+    execution_opts = [ignored: ignored]
 
     try do
       searched =
@@ -379,8 +379,8 @@ defmodule PropertyDamage.Next do
         :ok ->
           {:cont, seen}
 
-        {:error, step, reason} ->
-          {:halt, {%{plan: plan, drawn: drawn, step: step, reason: reason}, seen}}
+        {:error, step, reason, sent} ->
+          {:halt, {%{plan: plan, drawn: drawn, step: step, reason: reason, sent: sent}, seen}}
       end
     end)
   end
@@ -478,10 +478,15 @@ defmodule PropertyDamage.Next do
   # rebuild raised: the shrinker skips those without a run. It calls `build`
   # once per candidate, so the sites warned about so far and the raises
   # counted so far live in the process dictionary for the length of the
-  # shrink.
+  # shrink. The shrinker reads an execution as `:ok` or
+  # `{:error, step, reason}`, so the assigns each failing candidate's leaf
+  # was sent live there too, by plan, and the final plan's go to its
+  # failure.
   defp shrink(found, build, execute, max_shrink_runs, warned) do
     slot = {__MODULE__, :warned, make_ref()}
+    sent_slot = {__MODULE__, :sent, make_ref()}
     Process.put(slot, {warned, 0})
+    Process.put(sent_slot, %{plan_id(found.plan) => found.sent})
 
     build = fn journal ->
       {plan, drawn} = build_counting(build, journal, slot)
@@ -490,14 +495,30 @@ defmodule PropertyDamage.Next do
       {plan, drawn}
     end
 
+    execute = fn plan ->
+      case execute.(plan) do
+        {:error, step, reason, sent} ->
+          Process.put(sent_slot, Map.put(Process.get(sent_slot), plan_id(plan), sent))
+          {:error, step, reason}
+
+        :ok ->
+          :ok
+      end
+    end
+
     try do
       {final, runs, ended} = Shrinker.search(found, build, execute, max_shrink_runs)
+      final = Map.put(final, :sent, Map.get(Process.get(sent_slot), plan_id(final.plan)))
       {warned, dropped} = Process.get(slot)
       {final, runs, ended, dropped, warned}
     after
       Process.delete(slot)
+      Process.delete(sent_slot)
     end
   end
+
+  # A plan as the shrinker tells plans apart.
+  defp plan_id(plan), do: {plan.steps, plan.schedule}
 
   defp build_counting(build, journal, slot) do
     build.(journal)
@@ -541,7 +562,7 @@ defmodule PropertyDamage.Next do
 
     * `:model` and `:adapter` (required)
     * `:config` and `:ignored_assigns`
-    * `:engine`, `:dependent_stream_data` and `:compare_events`
+    * `:engine` and `:dependent_stream_data`
     * `:max_steps`, `:lanes`, `:lane_steps` and `:yields`
 
   `replay/2` takes no `:seed`, `:max_plans`, `:shrink`, `:max_shrink_runs`
@@ -556,10 +577,10 @@ defmodule PropertyDamage.Next do
   two-lane journal of a model with alternatives that holds a schedule entry
   of a whole step raises `ArgumentError`, as for `plan/3`.
 
-  The journal does not record `:compare_events`. A journal saved from a
-  failure with `{:events_differ, leaf_key, predicted, real}` replays to
-  that failure when `compare_events: true` is given again; without it,
-  nothing is compared and the replay may pass.
+  The replay compares each leaf's events with the prediction as `run/1`
+  does, so a journal saved from a failure with
+  `{:events_differ, leaf_key, predicted, real}` replays to that failure
+  against a system that answers the same way.
   """
   @spec replay(Journal.t() | binary(), keyword()) ::
           {:ok, %{plans: 1, kept: [map()]}} | {:error, Failure.t()}
@@ -580,20 +601,18 @@ defmodule PropertyDamage.Next do
       |> lanes!(journal, opts)
 
     mode!(plan_opts[:dependent_stream_data])
-    compare = compare_events!(validated[:compare_events])
     specs = Model.specs!(model)
     ignored = ignored!(validated[:ignored_assigns], specs)
     plan = build(model, specs, journal, plan_opts)
     kept = warn(plan.kept, [])
     projections = Checks.load!(model)
-    execution_opts = [ignored: ignored, compare_events: compare]
 
-    case Execution.run(plan, adapter, validated[:config], projections, execution_opts) do
+    case Execution.run(plan, adapter, validated[:config], projections, ignored: ignored) do
       :ok ->
         {:ok, %{plans: 1, kept: kept}}
 
-      {:error, step, reason} ->
-        found = %{plan: plan, step: step, reason: reason}
+      {:error, step, reason, sent} ->
+        found = %{plan: plan, step: step, reason: reason, sent: sent}
         {:error, %{failure(found, 1, found, 0, 0) | kept: kept}}
     end
   end
@@ -652,6 +671,7 @@ defmodule PropertyDamage.Next do
       withdrawn: final.plan.withdrawn,
       step: final.step,
       reason: final.reason,
+      sent_assigns: final.sent,
       shrink_runs: runs,
       shrink_dropped: dropped,
       original: %{
@@ -802,11 +822,6 @@ defmodule PropertyDamage.Next do
 
   defp shrink!(other),
     do: raise(ArgumentError, "the :shrink option is a boolean, got: #{inspect(other)}")
-
-  defp compare_events!(flag) when is_boolean(flag), do: flag
-
-  defp compare_events!(other),
-    do: raise(ArgumentError, "the :compare_events option is a boolean, got: #{inspect(other)}")
 
   defp never_drawn!(mode) when mode in [:report, :fail], do: mode
 

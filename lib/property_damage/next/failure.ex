@@ -11,13 +11,20 @@ defmodule PropertyDamage.Next.Failure do
   first failing leaf (see `PropertyDamage.Next.Step`), and `step` names the
   step either way.
 
-  `{:events_differ, leaf_key, predicted, real}` comes from a run with
-  `compare_events: true` (see `PropertyDamage.Next.run/1`): the leaf under
+  `{:events_differ, leaf_key, predicted, real}` comes from the comparison
+  every run makes (see `PropertyDamage.Next.run/1`): the leaf under
   `leaf_key` answered events that differ from the ones the simulator
-  predicted for it. `predicted` holds the events as `PropertyDamage.Next.Plan`
-  records them, placeholders and mint markers included, and `real` the
-  events the adapter answered. For a step without leaves, `leaf_key` is the
-  step's key.
+  predicted for it, a real `nil` for a field marked
+  `PropertyDamage.external()` included. `predicted` holds the events as
+  `PropertyDamage.Next.Plan` records them, placeholders and mint markers
+  included, and `real` the events the adapter answered. For a step without
+  leaves, `leaf_key` is the step's key. Leaves inside lanes are not
+  compared yet.
+
+  `sent_assigns` is the assigns map the adapter received for the failing
+  leaf, placeholders and mint markers made concrete, when that leaf
+  completed and then failed: its events differed from the prediction or a
+  check failed. It is `nil` for any other failure.
 
   After a shrink the final plan is the shrunk one: its journal holds
   exactly its plan's draws and replays to it. `shrink_runs` counts the
@@ -59,6 +66,7 @@ defmodule PropertyDamage.Next.Failure do
     :original,
     :report,
     :shrink_ended,
+    :sent_assigns,
     withdrawn: [],
     shrink_runs: 0,
     shrink_dropped: 0,
@@ -85,6 +93,7 @@ defmodule PropertyDamage.Next.Failure do
           shrink_runs: non_neg_integer(),
           shrink_dropped: non_neg_integer(),
           shrink_ended: :cap | :done | nil,
+          sent_assigns: map() | nil,
           kept: [PropertyDamage.Next.Engine.Dependent.site()],
           original: %{
             plan: PropertyDamage.Next.Plan.t(),
@@ -98,8 +107,15 @@ defmodule PropertyDamage.Next.Failure do
   @doc """
   Renders `failure` as text: the same lines for the same failure.
 
-  The first line names the failing step and the reason, then one line per
-  step of the final plan, its key and its drawn command. Below a step with
+  The first line names the failing step and the reason. For a difference
+  of events, the next line says: "Either the system under test or the
+  simulator is wrong; PD cannot tell which." When PD sent the failing leaf
+  assigns, that line is followed by "PD sent the leaf these assigns:", one
+  indented line per assign with its key and the value the adapter
+  received, and then "If a correct system hides this data, the system is
+  wrong; if not, the data belongs in the command." No other reason prints
+  these lines. Then comes one line per step of the final plan, its key and
+  its drawn command. Below a step with
   leaves, one line per leaf in the order they run, indented further, gives
   the leaf's key and its command as generation drew it, placeholders
   included. Then come the shrink runs.
@@ -117,10 +133,36 @@ defmodule PropertyDamage.Next.Failure do
         ["  #{inspect(step.key)} #{inspect(step.command)}" | leaves]
       end)
 
-    (["Failed at step #{inspect(failure.step)}: #{inspect(failure.reason)}", "Steps"] ++
-       steps ++ ["Shrink runs: #{failure.shrink_runs}"] ++ notice(failure))
+    (["Failed at step #{inspect(failure.step)}: #{inspect(failure.reason)}"] ++
+       difference(failure) ++
+       ["Steps"] ++ steps ++ ["Shrink runs: #{failure.shrink_runs}"] ++ notice(failure))
     |> Enum.map_join(&(&1 <> "\n"))
   end
+
+  # A difference of events says that PD cannot tell which side is wrong,
+  # and lists the assigns the leaf was sent, since data that reaches the
+  # system only as an assign may explain the real events.
+  defp difference(%__MODULE__{reason: {:events_differ, _key, _predicted, _real}} = failure) do
+    ["Either the system under test or the simulator is wrong; PD cannot tell which."] ++
+      sent(failure.sent_assigns)
+  end
+
+  defp difference(_failure), do: []
+
+  defp sent(assigns) when is_map(assigns) and map_size(assigns) > 0 do
+    lines =
+      assigns
+      |> Enum.sort()
+      |> Enum.map(fn {key, value} -> "  #{key}: #{inspect(value)}" end)
+
+    ["PD sent the leaf these assigns:"] ++
+      lines ++
+      [
+        "If a correct system hides this data, the system is wrong; if not, the data belongs in the command."
+      ]
+  end
+
+  defp sent(_assigns), do: []
 
   defp notice(%__MODULE__{shrink_ended: :cap, shrink_runs: runs}),
     do: ["Shrinking stopped at #{runs} runs (max_shrink_runs). The plan may shrink further."]

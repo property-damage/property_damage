@@ -28,6 +28,26 @@ defimpl PropertyDamage.ExternalMarker, for: Any do
   def external?(_), do: false
 end
 
+defmodule PropertyDamage.External.Maybe do
+  @moduledoc """
+  Sentinel value marking a field as server-generated, where the system may
+  also leave it `nil`. `PropertyDamage.maybe_external/0` returns it.
+
+  Today's engine (`PropertyDamage.run/1`) does not tell it apart from
+  `PropertyDamage.External`: every function of that module that recognizes
+  `external()` recognizes this marker too. The new engine
+  (`PropertyDamage.Next`) treats it as `external()` with one difference: a
+  real `nil` for a field marked `external()` makes the leaf that should have
+  minted it fail, and a real `nil` for a field marked `maybe_external()`
+  passes, so a later command that picks the value is sent `nil`.
+  """
+
+  @typedoc "The maybe_external() marker struct, used as sentinel in struct definitions"
+  @type t :: %__MODULE__{}
+
+  defstruct []
+end
+
 defmodule PropertyDamage.External do
   @moduledoc """
   Sentinel value marking a field as server-generated (external).
@@ -119,6 +139,16 @@ defmodule PropertyDamage.External do
 
   Users never see placeholders - they work with concrete values in projections
   and command generators.
+
+  ## A Value the System May Leave nil
+
+  `maybe_external()` (see `maybe_external/0`) marks a field the system may
+  mint or may leave `nil`. Today's engine does not tell the two markers
+  apart: `external?/1`, `external?/2`, `external_paths/1,2` and
+  `contains_external?/1,2` recognize both, and a real `nil` for either
+  resolves to `nil`. The new engine (`PropertyDamage.Next`) fails a real
+  `nil` for a field marked `external()` at the leaf that should have minted
+  it, and accepts it for a field marked `maybe_external()`.
   """
 
   @typedoc "External marker struct - used as sentinel in struct definitions"
@@ -129,6 +159,10 @@ defmodule PropertyDamage.External do
   @doc """
   Create an external marker for use in struct definitions.
 
+  Today's engine does not tell it from `maybe_external/0`. The new engine
+  (`PropertyDamage.Next`) fails a real `nil` for it, where it accepts one for
+  `maybe_external()`.
+
   ## Example
 
       defstruct [:name, :amount, id: external()]
@@ -137,10 +171,42 @@ defmodule PropertyDamage.External do
   def external, do: %__MODULE__{}
 
   @doc """
+  Create a marker for a server-generated field the system may leave `nil`.
+
+  Today's engine treats it exactly as `external/0`. The new engine
+  (`PropertyDamage.Next`) accepts a real `nil` for it, where it fails a real
+  `nil` for `external()`.
+
+  ## Example
+
+      defstruct [:name, ticket: maybe_external()]
+  """
+  @spec maybe_external() :: PropertyDamage.External.Maybe.t()
+  def maybe_external, do: %PropertyDamage.External.Maybe{}
+
+  @doc """
+  Check if a value is the `maybe_external()` marker, the one marker the new
+  engine lets the system answer `nil` for.
+
+  ## Examples
+
+      iex> PropertyDamage.External.maybe_external?(PropertyDamage.External.maybe_external())
+      true
+
+      iex> PropertyDamage.External.maybe_external?(PropertyDamage.External.external())
+      false
+  """
+  @spec maybe_external?(term()) :: boolean()
+  def maybe_external?(%PropertyDamage.External.Maybe{}), do: true
+  def maybe_external?(_value), do: false
+
+  @doc """
   Check if a value is an external marker.
 
   Recognizes:
   - `%PropertyDamage.External{}` struct (always)
+  - `%PropertyDamage.External.Maybe{}` struct, the `maybe_external()` marker
+    (always)
   - Values implementing `PropertyDamage.ExternalMarker` protocol
 
   Atom markers (e.g. a domain library's `:__external__`) are recognized only
@@ -161,6 +227,7 @@ defmodule PropertyDamage.External do
   """
   @spec external?(term()) :: boolean()
   def external?(%__MODULE__{}), do: true
+  def external?(%PropertyDamage.External.Maybe{}), do: true
 
   def external?(value) do
     PropertyDamage.ExternalMarker.external?(value)
@@ -181,6 +248,7 @@ defmodule PropertyDamage.External do
   """
   @spec external?(term(), [atom()]) :: boolean()
   def external?(%__MODULE__{}, _markers), do: true
+  def external?(%PropertyDamage.External.Maybe{}, _markers), do: true
 
   def external?(value, markers) when is_atom(value) and not is_nil(value) and is_list(markers) do
     value in markers
@@ -193,8 +261,8 @@ defmodule PropertyDamage.External do
   @doc """
   Get paths to fields marked as external() in a struct module.
 
-  Recognizes only intrinsic markers (`%PropertyDamage.External{}` and protocol
-  implementers). For atom markers, pass them explicitly via `external_paths/2`.
+  Recognizes only intrinsic markers (`%PropertyDamage.External{}`, the
+  `maybe_external()` marker and protocol implementers). For atom markers, pass them explicitly via `external_paths/2`.
 
   Returns a list of paths where each path is a list of keys/indices.
   Paths are returned in depth-first order.
@@ -383,6 +451,7 @@ defmodule PropertyDamage.External do
   """
   @spec contains_external?(term(), [atom()]) :: boolean()
   def contains_external?(%__MODULE__{}, _markers), do: true
+  def contains_external?(%PropertyDamage.External.Maybe{}, _markers), do: true
 
   def contains_external?(value, markers) when is_atom(value) and not is_nil(value) do
     external?(value, markers)
@@ -423,5 +492,15 @@ defimpl Inspect, for: PropertyDamage.External do
 end
 
 defimpl PropertyDamage.ExternalMarker, for: PropertyDamage.External do
+  def external?(_), do: true
+end
+
+defimpl Inspect, for: PropertyDamage.External.Maybe do
+  def inspect(_maybe, _opts) do
+    "maybe_external()"
+  end
+end
+
+defimpl PropertyDamage.ExternalMarker, for: PropertyDamage.External.Maybe do
   def external?(_), do: true
 end

@@ -1,6 +1,6 @@
 # DR-078: Execution Sends Each Leaf of a Step, and a Run Can Compare Each Leaf's Predicted Events With Its Real Ones
 
-**Status:** Accepted. Amends DR-077: decision 13 is superseded.
+**Status:** Accepted. Amends DR-077: decision 13 is superseded. Amended by DR-084: the option `compare_events:` is removed and every leaf outside the lanes is always compared, so decisions 6 and 7 are replaced; a placeholder that resolves to `nil` differs unless it came from `maybe_external()`, which adds to decision 8; and the alternative "Compare by default" is no longer rejected.
 **Date:** 2026-12-01
 
 ## Context
