@@ -48,7 +48,20 @@ defmodule PropertyDamage.Next.Shrinker do
   #      a leaf's command, a removal no single block can make when the
   #      later steps would otherwise pick another step's value; the first
   #      removal adopted starts the rounds again from pass 2;
-  #   5. only after a round in which passes 2 to 4 adopted nothing: lift a
+  #   5. only after a round in which passes 2 to 4 adopted nothing, and
+  #      only for a schedule of leaves: hand a lane-1 step's position on.
+  #      For each lane-1 step `a` and the next lane-1 step `b` of the plan,
+  #      when `b`'s first point sits earlier than `a`'s latest position
+  #      (the largest over `a`'s points), the candidate empties `a`'s slot
+  #      and copies the two schedule entries of `a`'s point at that latest
+  #      position to `b`'s first point, so `b` runs where it ran: a lane-1
+  #      point positioned earlier than the point before it runs right after
+  #      that point, so removing `a` alone would move `b` earlier. Handing
+  #      the position to `b`'s first point is enough, since each later point
+  #      of `b` runs no earlier than the one before it. A schedule of whole
+  #      steps gets no candidate. The first hand-over adopted starts the
+  #      rounds again from pass 2;
+  #   6. only after a round in which passes 2 to 5 adopted nothing: lift a
   #      child, for a failure that needs fewer levels of expansion. An
   #      expanded node is the step or an entry below it with a leaf of the
   #      step below it; its children are the nodes one level down. The
@@ -66,9 +79,12 @@ defmodule PropertyDamage.Next.Shrinker do
   #      rebuild a plan of the same size that still fails, and the next
   #      round's lowering would undo the redraw and the lift apply again
   #      until the run budget ends. A plan without alternatives has no
-  #      expanded node. The first lift adopted starts the rounds again
-  #      from pass 2;
-  #   6. only after a round in which passes 2 to 5 adopted nothing: lower
+  #      expanded node. The schedule entries of a lane-1 step hang on the
+  #      step's key, numbered by point across its leaves, so a lift leaves
+  #      them as they are: the leaves take the positions by number, and
+  #      generation drops the entries past the new count of points.
+  #      The first lift adopted starts the rounds again from pass 2;
+  #   7. only after a round in which passes 2 to 6 adopted nothing: lower
   #      pairs of values by the same amount, for a failure that needs two
   #      values to fall together, which no single edit can keep. A value is
   #      an integer entry or one recorded position of a source entry, above
@@ -178,10 +194,11 @@ defmodule PropertyDamage.Next.Shrinker do
   end
 
   # A round of single edits kept nothing: try removing steps with their
-  # dependents, then lifting a child, then pairs, and start the rounds
-  # again if one is kept.
+  # dependents, then handing a lane-1 step's position on, then lifting a
+  # child, then pairs, and start the rounds again if one is kept.
   defp after_stable_round(state) do
     with {false, state} <- remove_dependents(state),
+         {false, state} <- hand_over(state),
          {false, state} <- lift(state),
          {false, state} <- lower_pairs(state) do
       state
@@ -223,6 +240,51 @@ defmodule PropertyDamage.Next.Shrinker do
   defp holds?(list, key) when is_list(list), do: Enum.any?(list, &holds?(&1, key))
   defp holds?(tuple, key) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> holds?(key)
   defp holds?(_leaf, _key), do: false
+
+  # --- The hand-over: a lane-1 step gives its position to the next one
+
+  # Removes a lane-1 step and hands its latest position to the first point
+  # of the next lane-1 step. A lane-1 point whose position is earlier than
+  # the point before it runs right after that point, so the next step can
+  # run where it does only because the step before it carries a later
+  # position; removing that step alone moves the next step earlier and can
+  # lose the failure. Only a schedule of leaves has such candidates: its
+  # positions are `{i, o}` pairs. A schedule of whole steps, the one a model
+  # without alternatives draws, gets none.
+  defp hand_over(state), do: first_adopted(state, handings(state.best.plan), &handed/2)
+
+  # For each lane-1 step `a` and the next lane-1 step `b` of the plan, when
+  # `b`'s first point sits earlier than `a`'s latest position, the pair with
+  # the number of `a`'s point that holds that latest position (the first
+  # such point).
+  defp handings(%Plan{steps: steps, schedule: schedule}) do
+    lane_one = for %{key: {1, _slot} = key} <- steps, Map.has_key?(schedule, key), do: key
+
+    for [a, b] <- Enum.chunk_every(Enum.sort(lane_one), 2, 1, :discard),
+        [{_i, _o} | _] = positions <- [Map.fetch!(schedule, a)],
+        [first | _] <- [Map.fetch!(schedule, b)],
+        latest = Enum.max(positions),
+        first < latest,
+        do: {a, b, Enum.find_index(positions, &(&1 == latest)) + 1}
+  end
+
+  # The held journal with `a`'s slot emptied and the two entries of `a`'s
+  # point `n` copied to `b`'s first point. A copy keeps the range and the
+  # engine the position was drawn with, and the lane-2 step it names is
+  # unchanged, so the rebuild gives `b` that same position.
+  defp handed(state, {a, b, n}) do
+    journal = emptied(state, [a])
+
+    entries =
+      Enum.reduce([0, 1], journal.entries, fn part, entries ->
+        case Map.fetch(journal.entries, {a, :schedule, {n, part}}) do
+          {:ok, entry} -> Map.put(entries, {b, :schedule, {1, part}}, entry)
+          :error -> entries
+        end
+      end)
+
+    %{journal | entries: entries}
+  end
 
   # --- The lift: a node gives its place to one of its children
 

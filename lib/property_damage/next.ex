@@ -89,7 +89,13 @@ defmodule PropertyDamage.Next do
   in). Each lane is generated from the predicted state after the prefix,
   and folds only its own steps: a `when:` in a lane holds when that lane
   runs alone after the prefix, so a step can name a value of the prefix or
-  of an earlier step of its own lane, never one of the other lane.
+  of an earlier step of its own lane, never one of the other lane. Every
+  leaf of a lane step is a point of the schedule, a step without leaves
+  being its one leaf, and so is each yield of a leaf; the kind of schedule
+  depends on the model (see `PropertyDamage.Next.Plan`). Rebuilding a plan
+  of a model with alternatives from a two-lane journal that holds a
+  schedule entry of a whole step, as PD wrote before each leaf had its own
+  points, raises `ArgumentError`.
 
   Options:
 
@@ -100,9 +106,10 @@ defmodule PropertyDamage.Next do
       after the prefix, two lanes run on a simulated schedule
     * `:lane_steps` - the number of slots in each lane, a non-negative
       integer (default 3 with `lanes: 2`)
-    * `:yields` - the most times one step in a lane may yield, a
-      non-negative integer (default 1 with `lanes: 2`). PD draws one
-      schedule value for each point a lane-1 step may have, so the bound
+    * `:yields` - the most times one leaf of a lane step may yield, a
+      non-negative integer (default 1 with `lanes: 2`); a step without
+      alternatives is one leaf, so for it the bound is per step. PD draws a
+      schedule position for each point a lane-1 leaf may have, so the bound
       lets the whole schedule be drawn before anything runs
 
   `:lane_steps` or `:yields` given without `lanes: 2` raises
@@ -168,16 +175,17 @@ defmodule PropertyDamage.Next do
   check for, as long as the simulator predicts the events that show it.
 
   With `lanes: 2`, the prefix steps run first, each to completion, and
-  then the two lanes' steps run interleaved as the plan's schedule says. A
-  lane step with leaves runs its leaves in order as one unit when its
-  first point is scheduled, with no point of the other lane between them
-  and no `:yields` bound inside it. A lane step's events fold, and the
-  checks run, when it completes, so steps of the two lanes fold in the
-  order they complete. The checks see the real events only; a model meant
-  for lanes states bounds over the folded state rather than comparing a
-  step with its lane's prediction. `compare_events: true` compares the
-  leaves of the prefix and no leaf of a lane step, since each lane is
-  predicted as if the other did not run.
+  then the two lanes' steps run interleaved as the plan's schedule says,
+  one point at a time. Each lane runs its leaves in order, and the other
+  lane may run between two leaves of one step and between a yield of a
+  leaf and the point that resumes it; each leaf may yield at most
+  `:yields` times. A leaf's events fold, and the checks run, when it
+  completes, so leaves of the two lanes fold in the order they complete.
+  The checks see the real events only; a model meant for lanes states
+  bounds over the folded state rather than comparing a step with its
+  lane's prediction. `compare_events: true` compares the leaves of the
+  prefix and nothing inside the lanes, since each lane is predicted as if
+  the other did not run.
 
   Returns `{:ok, report}` when every plan passed, or
   `{:error, %PropertyDamage.Next.Failure{}}` for the first plan that
@@ -216,7 +224,11 @@ defmodule PropertyDamage.Next do
   kept, the shrink lifts a child: it replaces the step, or an entry below
   it, by one of the entries of the alternative it picked, moving that
   entry's draws one level up, and tries the result only when the rebuilt
-  plan counts fewer steps, leaves and entries above leaves. A candidate
+  plan counts fewer steps, leaves and entries above leaves. In a plan with
+  two lanes of a model with alternatives, before the lift, the shrink may
+  also remove a lane-1 step and give its latest schedule position to the
+  first point of the next lane-1 step, so that step runs where it ran; a
+  lift leaves the schedule entries as they are. A candidate
   is kept when it fails the same way: the same failed check, the same
   adapter error (its tag, for a tagged tuple), the same exception module,
   or for a difference of events the same kind of difference (the count of
@@ -245,7 +257,8 @@ defmodule PropertyDamage.Next do
       number of prefix slots (default 20)
     * `:lanes`, `:lane_steps`, `:yields` - as for `plan/3`: `lanes: 2`
       adds two lanes of `:lane_steps` slots (default 3) after the prefix,
-      whose steps may each yield at most `:yields` times (default 1)
+      whose leaves may each yield at most `:yields` times (default 1), a
+      step without alternatives being one leaf
     * `:max_plans` - the most plans to build (default 100)
     * `:engine` - the module that draws each value (default
       `PropertyDamage.Next.Engine.Native`)
@@ -501,7 +514,9 @@ defmodule PropertyDamage.Next do
   `:lane_steps` and `:yields` are not needed either; each one given must
   equal what the journal recorded, or `ArgumentError` is raised. The
   replay runs the journal's schedule, so a deterministic adapter replays a
-  two-lane plan in the same interleaving.
+  two-lane plan in the same interleaving. A two-lane journal of a model
+  with alternatives that holds a schedule entry of a whole step raises
+  `ArgumentError`, as for `plan/3`.
 
   The journal does not record `:compare_events`. A journal saved from a
   failure with `{:events_differ, leaf_key, predicted, real}` replays to

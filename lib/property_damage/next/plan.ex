@@ -8,16 +8,28 @@ defmodule PropertyDamage.Next.Plan do
   lanes, `steps` lists the prefix steps, then lane 1's, then lane 2's,
   each in slot order.
 
-  `schedule` says how the two lanes interleave. For a plan with two lanes
-  whose lanes both hold a step, it maps the key `{1, slot}` of each lane-1
-  step to a list of `yields + 1` integers, one per point of that step in
-  order: the step's first point is its call to `execute/3`, and each yield
-  adds one. A value names a position in lane 2, counted by lane-2 slot:
-  point `j` of the lane-2 step in slot `s` sits at position
-  `(s - 1) * (yields + 1) + (j - 1)`. A lane-1 point runs once lane 2 has
-  no point left before its value's position, so a schedule of zeros runs
-  lane 1 to its end, then lane 2. Otherwise, and always for a plan with one
-  lane, `schedule` is `%{}`.
+  `schedule` says how the two lanes interleave. Each leaf of a lane step,
+  a step without leaves being its one leaf, has up to `yields + 1` points:
+  its call to `execute/3`, then one per yield. For a plan with two lanes
+  whose lanes both hold a step, `schedule` maps the key `{1, slot}` of each
+  lane-1 step to one position per point of that step's leaves, in run
+  order, `yields + 1` per leaf. A lane-1 point runs once lane 2 has no
+  point left before its position, so a schedule of zeros runs lane 1 to
+  its end, then lane 2. The other lane may run between two leaves of one
+  step, and between a yield and the point that resumes it. Otherwise, and
+  always for a plan with one lane, `schedule` is `%{}`.
+
+  The positions take one of two forms, by model. For a model with a spec
+  that has alternatives, a position is `{i, o}`: `i`, from 0 to `lane_steps`,
+  names lane-2 slot `i + 1`, or after lane 2's last point when it is
+  `lane_steps`; `o` is the offset among the points of the lane-2 step in
+  that slot, point `j` (from 1) of its leaf `k` (from 0) sitting at offset
+  `k * (yields + 1) + (j - 1)`, and is 0 for an empty slot or after lane 2.
+  Pairs compare in order, slot first. For a model without alternatives,
+  every lane step is one leaf, and a position is an integer counted flat
+  by lane-2 slot: point `j` of the lane-2 step in slot `s` sits at
+  `(s - 1) * (yields + 1) + (j - 1)`. Such an integer `v` names the same
+  place as the pair `{div(v, yields + 1), rem(v, yields + 1)}`.
 
   `kept` lists the sites where a `from/2` function or a dependent assign
   returned a StreamData generator that PD's engine drew without being able
@@ -55,7 +67,9 @@ defmodule PropertyDamage.Next.Plan do
           withdrawn: [%{key: term(), command: module()}],
           kept: [Dependent.site()],
           eligible: [pos_integer()],
-          schedule: %{{1, pos_integer()} => [non_neg_integer()]},
+          schedule: %{
+            {1, pos_integer()} => [non_neg_integer()] | [{non_neg_integer(), non_neg_integer()}]
+          },
           predicted: %{term() => [struct()]}
         }
 end

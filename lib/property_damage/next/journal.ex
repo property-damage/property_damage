@@ -44,8 +44,18 @@ defmodule PropertyDamage.Next.Journal do
   lanes (see `PropertyDamage.Next.plan/3`). Format version 3 may carry this
   field: a binary without it is a one-lane journal, so every binary saved
   before the field existed loads as one. A two-lane journal also holds the
-  schedule entries, one integer under `{{1, slot}, :schedule, point}` for
-  each point of each lane-1 step.
+  schedule entries of its lane-1 steps (see `PropertyDamage.Next.Plan` for
+  the positions), in one of two forms by model. For a model without
+  alternatives: one integer under `{{1, slot}, :schedule, point}` for each
+  point of each lane-1 step. For a model with a spec that has
+  alternatives: two integers per point `n` of the step's leaves, numbered
+  from 1 across its leaves in run order, the lane-2 slot under
+  `{{1, slot}, :schedule, {n, 0}}` and the offset under
+  `{{1, slot}, :schedule, {n, 1}}`. Both forms load in format version 3.
+  The first form is the one PD wrote for every two-lane journal before
+  each leaf had its own points; rebuilding a plan of a model with
+  alternatives from a journal that holds it raises `ArgumentError`, since
+  its positions name whole steps.
 
   A step whose spec has alternatives records the pick of each node under
   `{node, :path}`, and the shared values of the picked sequence under

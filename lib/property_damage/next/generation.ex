@@ -41,11 +41,22 @@ defmodule PropertyDamage.Next.Generation do
   # and each lane starts from the predicted state after the prefix: a lane
   # folds only its own steps' events, so a `when:` in a lane holds when that
   # lane runs alone after the prefix. Once both lanes are built, and only if
-  # each holds a step, the schedule is drawn: for each lane-1 step in slot
-  # order, one integer per point, `{{1, slot}, :schedule, point}` for points
-  # 1 to `yields + 1`, each naming a lane-2 position from 0 to
-  # `lane_steps * (yields + 1)`. Drawing it last leaves every key of the
-  # prefix and of the lanes drawn as it would be without a schedule.
+  # each holds a step, the schedule is drawn. Its kind depends on the model.
+  # For a model without alternatives, each lane-1 step in slot order draws
+  # one integer per point, `{{1, slot}, :schedule, point}` for points 1 to
+  # `yields + 1`, each naming a lane-2 position from 0 to
+  # `lane_steps * (yields + 1)`. For a model with a spec that has
+  # alternatives, every leaf has `yields + 1` points, a step without leaves
+  # being one leaf, and each lane-1 step in slot order draws two values per
+  # point `n` of its leaves, numbered from 1 in run order:
+  # `{{1, slot}, :schedule, {n, 0}}`, the lane-2 slot `i` from 0 to
+  # `lane_steps`, then `{{1, slot}, :schedule, {n, 1}}`, the offset among
+  # the points of the lane-2 step in slot `i + 1`, 0 when that slot is
+  # empty or `i` is `lane_steps`. The entries hang on the step's key, so a
+  # pick lowered to `parent()` or a lift keeps them. Rebuilding such a
+  # model's plan from a journal that holds an integer entry of a whole step
+  # raises. Drawing the schedule last leaves every key of the prefix and of
+  # the lanes drawn as it would be without one.
   #
   # A generator that a from/2 function or an assigns: function returns, when
   # it is not a PD description, reaches the engine wrapped with its site.
@@ -139,10 +150,80 @@ defmodule PropertyDamage.Next.Generation do
             Enum.reduce(1..lane_steps//1, %{acc | state: forked}, &slot(lane, &1, &2))
           end)
 
-        {acc, schedule} = schedule(acc, lane_steps, yields)
+        {acc, schedule} =
+          if leaf_schedule?(acc.specs) do
+            refuse_step_entries!(acc.journal)
+            leaf_schedule(acc, lane_steps, yields)
+          else
+            schedule(acc, lane_steps, yields)
+          end
+
         {acc, schedule, %{count: 2, steps: lane_steps, yields: yields}}
     end
   end
+
+  # The kind of schedule depends on the model, never on the plan, so no
+  # edit of a journal changes it: a model with a spec that has alternatives
+  # schedules each leaf.
+  defp leaf_schedule?(specs), do: Enum.any?(specs, &(StepSpec.resolve(&1).alternatives != []))
+
+  # A journal written before each leaf had its own points holds one integer
+  # entry per point of a whole lane-1 step. Its positions name nothing in a
+  # schedule of leaves, so it is refused rather than read.
+  defp refuse_step_entries!(journal) do
+    old =
+      journal.entries
+      |> Map.keys()
+      |> Enum.sort()
+      |> Enum.find(
+        &match?({{1, slot}, :schedule, point} when is_integer(slot) and is_integer(point), &1)
+      )
+
+    if old do
+      raise ArgumentError,
+            "the journal holds #{inspect(old)}, a schedule entry of a whole lane step; " <>
+              "PD now schedules each leaf of a model whose steps have alternatives, so it " <>
+              "cannot rebuild this journal. Build the plan again from its seed"
+    end
+  end
+
+  # One position per point of each lane-1 step's leaves, the step's points
+  # numbered from 1 across its leaves in run order: first the lane-2 slot
+  # `i`, then the offset `o` among the points of the lane-2 step there.
+  defp leaf_schedule(acc, lane_steps, yields) do
+    lane_one =
+      acc.steps |> Enum.filter(&match?(%Step{key: {1, _slot}}, &1)) |> Enum.sort_by(& &1.key)
+
+    lane_two =
+      for %Step{key: {2, slot}} = step <- acc.steps, into: %{}, do: {slot, points(step, yields)}
+
+    if lane_one == [] or lane_two == %{} do
+      {acc, %{}}
+    else
+      Enum.reduce(lane_one, {acc, %{}}, fn step, {acc, schedule} ->
+        {positions, acc} =
+          Enum.map_reduce(1..points(step, yields), acc, fn n, acc ->
+            position(acc, {step.key, n}, lane_steps, lane_two)
+          end)
+
+        {acc, Map.put(schedule, step.key, positions)}
+      end)
+    end
+  end
+
+  # An offset ranges over the points of the lane-2 step in slot `i + 1`, and
+  # is 0 for an empty slot or for `i = lane_steps`, after lane 2.
+  defp position(acc, {key, n}, lane_steps, lane_two) do
+    {i, acc} = draw(acc, {key, :schedule, {n, 0}}, Gen.integer(0..lane_steps))
+    offsets = if i < lane_steps, do: Map.get(lane_two, i + 1, 0), else: 0
+    {o, acc} = draw(acc, {key, :schedule, {n, 1}}, Gen.integer(0..max(offsets - 1, 0)))
+    {{i, o}, acc}
+  end
+
+  # The points of a step: `yields + 1` for each of its leaves, a step
+  # without leaves being one leaf.
+  defp points(%Step{leaves: nil}, yields), do: yields + 1
+  defp points(%Step{leaves: leaves}, yields), do: length(leaves) * (yields + 1)
 
   defp schedule(acc, lane_steps, yields) do
     keys = Enum.map(acc.steps, & &1.key)
