@@ -48,7 +48,7 @@ defmodule Corpus.Next.Scheme.RaceProjection do
   def apply(state, _event), do: state
 
   @doc "Whether some payment still has a balance to refund."
-  def refundable?(state), do: Enum.any?(state.order, &(state.payments[&1].expected > 0))
+  def refundable?(%{state: state}), do: Enum.any?(state.order, &(state.payments[&1].expected > 0))
 
   @check every: Refund
   def never_refunds_more_than_paid(state, _command) do

@@ -22,6 +22,8 @@ each part of the quickstart in more depth.
   the alternative that sends a list of commands instead.
 - An **entry** is one member of a sequence. An entry can have
   alternatives of its own.
+- A **scope** is the one argument PD gives to every function in a step
+  spec's `when:`, `fields:` or `shared:` (see "The scope").
 - A **leaf** is a command PD sends to your system. A step without
   alternatives is its own one leaf. A step that picks a sequence has one
   leaf per entry, or more when an entry has a sequence of its own.
@@ -341,9 +343,9 @@ usually `parent()`, first.
 The tuple of a sequence also takes:
 
 - `when:` a function that says whether PD may pick the sequence. It
-  receives a map with `state` (the predicted state) and `parent` (the
-  drawn command).
-- `shared:` a map, or a function of the same map that returns one. PD
+  receives a scope (see "The scope"), and its `state` and `parent` fields
+  are the ones it can use.
+- `shared:` a map, or a function of the scope that returns one. PD
   draws its values once per pick, and every entry of the sequence reads
   them under `shared`.
 
@@ -353,18 +355,57 @@ split needs no `when:`. A model whose amounts can be 1 would add
 `when: fn %{parent: top_up} -> top_up.amount >= 2 end`, because a top-up
 of 1 cannot split into two top-ups of at least 1.
 
+### The scope
+
+Every function you give to `when:`, `fields:` or `shared:` takes exactly
+one argument: a `PropertyDamage.Next.Scope`. A function of any other
+arity raises `ArgumentError` when the model loads. The same function may
+sit at a step, at an alternative or at an entry, so every place passes
+the same struct with the same four fields. A pattern such as
+`fn %{state: state} -> ... end` reads it, and so does `scope.state`.
+
+What each field holds depends on the place:
+
+| Place | `state` | `parent` | `shared` | `predicted` |
+|---|---|---|---|---|
+| a step of `steps/0` (`when:`, `fields:`) | the predicted state | `nil` | `%{}` | `%{}` |
+| an alternative (`when:`, `shared:`) | the predicted state | the drawn command being expanded | `%{}` | `%{}` |
+| an entry of a sequence (`when:`, `fields:`) | the predicted state after the earlier leaves | the drawn command being expanded | the values the sequence drew with `shared:` | the events predicted for each earlier named entry of the sequence |
+
+A field that does not apply at a place holds an empty value there. A
+function that reads only `state` therefore matches at every place.
+
+`predicted` maps each `as:` name to the list of events the simulator
+predicts for that entry. A name appears only after its entry was
+predicted. It never holds the names of an outer sequence: an entry of a
+nested expansion sees its own sequence only.
+
+Two functions of `PropertyDamage.Next.Command` read it:
+
+- `event(scope, name, Module)` returns the one event of `Module` that
+  the entry `name` predicts. It raises `ArgumentError` when the entry
+  predicts none or several, and when no earlier entry has that name.
+- `event?(scope, name, Module)` returns `true` when the entry `name`
+  predicts exactly one event of `Module`, and `false` in every other
+  case. It never raises for those cases.
+
+A value your system makes is a `PropertyDamage.Next.Placeholder` in
+`predicted` and in `state`. A function can pass it on, but cannot test it.
+
 ### Entries
 
 An entry is one of:
 
 - a command module, such as `TopUp`;
-- `{Module, options}`, with `fields:`, `as:` and `assigns:`;
+- `{Module, options}`, with `fields:`, `as:`, `assigns:` and `when:`;
 - `parent()`, which sends the drawn command as one entry of the sequence.
+
+`weight:` on an entry raises `ArgumentError`: PD picks among alternatives,
+not among entries.
 
 `fields:` is a map, or a function that returns a map. PD hands the map to
 the command's `generator/2` exactly as written, and the generator merges
-it over its own map. The function receives a map with `state`, `parent`
-and `shared`. Every key must be a field of the command's struct.
+it over its own map. The function receives the scope. Every key must be a field of the command's struct.
 Otherwise PD raises `ArgumentError`: for a map when the model loads, for
 a function when PD draws the entry.
 
@@ -375,10 +416,9 @@ raises with `dependent_stream_data: :raise`. Return one of PD's
 descriptions, `integer/1`, `member_of/1` or `boolean/0`, to avoid both.
 
 The next model lets a top-up run as itself followed by a confirmation of
-the balance. It names the
-first entry with `as:` and reads its predicted event in a later entry
-with `PropertyDamage.Next.Command.event/2`. A `fields:` function of two
-arguments receives the named entries as its second argument:
+the balance. It names the first entry with `as:` and reads its predicted
+event in a later entry with `event/3`. The confirmation also carries a
+gate, which the next section explains:
 
 <!-- pd-doc-verify: runnable -->
 ```elixir
@@ -393,7 +433,7 @@ defmodule Wallet.ConfirmedModel do
   use PropertyDamage.Next.Model
 
   import PropertyDamage.Next.StepSpec, only: [parent: 0, once: 1]
-  import PropertyDamage.Next.Command, only: [event: 2]
+  import PropertyDamage.Next.Command, only: [event: 3, event?: 3]
 
   alias PropertyDamage.Next.StepSpec
   alias Wallet.{Confirm, ToppedUp, TopUp}
@@ -410,7 +450,8 @@ defmodule Wallet.ConfirmedModel do
       [
         {TopUp, fields: fn %{parent: top_up} -> %{amount: top_up.amount} end, as: :top_up},
         {Confirm,
-         fields: fn _pd, %{top_up: events} -> %{balance: event(events, ToppedUp).balance} end}
+         when: fn scope -> event?(scope, :top_up, ToppedUp) end,
+         fields: fn scope -> %{balance: event(scope, :top_up, ToppedUp).balance} end}
       ]
     ]
   end
@@ -437,6 +478,102 @@ end
 `Wallet.Confirm` defines no `generator/2`, so it uses the default one,
 which returns the fields as they are. The adapter would need a clause for
 `Wallet.Confirm` before this model could run.
+
+### Gating an entry
+
+`when:` on an entry is a gate. PD calls it with the entry's scope before
+it draws the entry, once per draw. `false` or `nil` withholds the entry,
+and any other value keeps it. A withheld entry is not sent, predicts
+nothing and draws nothing. The entries after it keep their positions, so
+their keys do not move.
+
+A gate reads predictions. It may not test a value your system makes: that
+value is a placeholder when the gate runs, because nothing has been sent
+yet. A gate can ask what the simulator predicts, for example whether an
+earlier entry predicts an `Authorized` event or a `Declined` one.
+
+Take a `Pay` that runs as an authorization followed by a capture. The
+capture makes sense only if the simulator predicts that the authorization
+succeeds:
+
+```elixir
+defp pay_in_two(%StepSpec{command: Pay}),
+  do: [
+    parent(),
+    [
+      {Authorize, fields: fn %{parent: pay} -> %{amount: pay.amount} end, as: :auth},
+      {Capture,
+       when: fn scope -> event?(scope, :auth, Authorized) end,
+       fields: fn scope ->
+         %{authorization: event(scope, :auth, Authorized).authorization}
+       end}
+    ]
+  ]
+```
+
+When the simulator predicts a `Declined` event for the authorization,
+`event?/3` answers `false`, so PD sends no capture. A spec given as an
+entry keeps its `when:` as the entry's gate. A `parent()` entry has no
+gate.
+
+### Names of any term
+
+`as:` takes any term, and `nil` means no name. A model that builds a
+sequence in a loop gives each entry its own name from the loop:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.ManyModel do
+  # A top-up runs as it is, or as three top-ups of a third each. Each
+  # entry has a name that holds its number.
+  use PropertyDamage.Next.Model
+
+  import PropertyDamage.Next.StepSpec, only: [parent: 0, once: 1]
+  import PropertyDamage.Next.Command, only: [event: 3]
+
+  alias PropertyDamage.Next.StepSpec
+  alias Wallet.{ToppedUp, TopUp}
+
+  def steps do
+    StepSpec.rewrite([TopUp], once(&in_three/1))
+  end
+
+  defp in_three(%StepSpec{command: TopUp}) do
+    [
+      parent(),
+      for i <- 1..3 do
+        {TopUp,
+         fields: fn %{parent: top_up} = scope ->
+           %{amount: amount(scope, top_up, i)}
+         end,
+         as: {:top_up, i}}
+      end
+    ]
+  end
+
+  # The first top-up is a third of the parent. A later one repeats the
+  # amount that the first one predicts.
+  defp amount(_scope, top_up, 1), do: div(top_up.amount, 3)
+  defp amount(scope, _top_up, _i), do: event(scope, {:top_up, 1}, ToppedUp).amount
+
+  def simulator, do: Wallet.Simulator
+  def command_sequence_projection, do: Wallet.Balance
+end
+
+plan = PropertyDamage.Next.plan(Wallet.ManyModel, 3)
+
+for step <- plan.steps, leaf <- step.leaves || [] do
+  IO.inspect(leaf.command)
+end
+```
+
+Two entries of one sequence may not share a name. A name that holds a
+function, a pid, a reference or a port, at any depth, also raises
+`ArgumentError`: such a value differs from one run to the next, so a
+saved journal could not match it. One name may appear in two different
+sequences. PD checks names where it builds a sequence, which is when the
+model loads, or during generation for the entries a `recurse/1` function
+creates.
 
 ### Assigns
 

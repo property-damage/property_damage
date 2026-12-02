@@ -47,7 +47,7 @@ defmodule Corpus.Next.Express.Refund do
   use PropertyDamage.Next.Command
   defstruct [:payment, :amount, :express]
 
-  def possible?(state), do: fresh(state) != []
+  def possible?(%{state: state}), do: fresh(state) != []
 
   @doc "The payments with an amount above 1 and no refund yet, in the order they were made."
   def fresh(state),
@@ -84,7 +84,7 @@ defmodule Corpus.Next.Express.Assigned.Refund do
 
   alias Corpus.Next.Express
 
-  defdelegate possible?(state), to: Express.Refund
+  defdelegate possible?(scope), to: Express.Refund
 
   def generator(state, fields), do: state |> own(fields) |> Map.merge(fields)
 

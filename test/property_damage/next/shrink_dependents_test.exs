@@ -35,7 +35,7 @@ defmodule PropertyDamage.Next.ShrinkDependentsTest do
     use PropertyDamage.Next.Command
     defstruct [:payment, :amount]
 
-    def possible?(state), do: state.payments != []
+    def possible?(%{state: state}), do: state.payments != []
 
     def generator(state, _fields),
       do: %{payment: member_of(state.payments), amount: integer(1..100)}

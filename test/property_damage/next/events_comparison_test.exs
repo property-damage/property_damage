@@ -190,7 +190,7 @@ defmodule PropertyDamage.Next.EventsComparisonTest do
     @moduledoc false
     # The one step of each row's model.
     import PropertyDamage.Next.StepSpec, only: [once: 1, parent: 0]
-    import PropertyDamage.Next.Command, only: [event: 2]
+    import PropertyDamage.Next.Command, only: [event: 3]
 
     alias PropertyDamage.Next.EventsComparisonTest.{Act, Lead, Open, Opened, Send, Use}
     alias PropertyDamage.Next.StepSpec
@@ -220,7 +220,9 @@ defmodule PropertyDamage.Next.EventsComparisonTest do
         [
           {Open, fields: fn %{parent: p} -> %{case: p.case} end, as: :opened},
           {Use,
-           fields: fn %{parent: p}, %{opened: o} -> %{case: p.case, id: event(o, Opened).id} end}
+           fields: fn %{parent: p} = scope ->
+             %{case: p.case, id: event(scope, :opened, Opened).id}
+           end}
         ]
       ]
     end

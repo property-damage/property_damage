@@ -36,7 +36,7 @@ defmodule PropertyDamage.Next.Test.ExpressRefunds.Refund do
   use PropertyDamage.Next.Command
   defstruct [:payment, :amount, :express]
 
-  def possible?(state), do: fresh(state) != []
+  def possible?(%{state: state}), do: fresh(state) != []
 
   @doc "The payments with an amount above 1 and no refund yet, in the order they were made."
   def fresh(state),

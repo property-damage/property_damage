@@ -1,5 +1,5 @@
 defmodule PropertyDamage.Next.FieldsFunctionDependentStreamDataTest do
-  # A fields: function reads PD's map, so a StreamData generator it returns
+  # A fields: function reads its scope, so a StreamData generator it returns
   # can depend on other draws, as one a from/2 function returns does. The
   # two forms meet the same treatment: in warn mode the site is on the kept
   # list and warned about once, and in raise mode generation raises

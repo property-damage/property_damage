@@ -87,7 +87,7 @@ defmodule PropertyDamage.Next.Test.FullRefund.Refund do
 
   defstruct [:payment, :amount]
 
-  def possible?(state), do: refundable(state) != []
+  def possible?(%{state: state}), do: refundable(state) != []
 
   @doc "Payments with a balance above 0, in the order they were made."
   def refundable(state), do: for(id <- state.order, state.payments[id].expected > 0, do: id)

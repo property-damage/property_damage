@@ -28,7 +28,7 @@ defmodule PropertyDamage.Next.StepSpecKeyPlacesTest do
     {:step_in_normalize, "a step given to normalize/1", [:weight, :when, :fields, :assigns],
      "step"},
     {:step_in_rewrite, "a step given to rewrite/2", [:weight, :when, :fields, :assigns], "step"},
-    {:entry, "an entry of a sequence", [:fields, :as, :assigns], "entry"},
+    {:entry, "an entry of a sequence", [:fields, :as, :assigns, :when], "entry"},
     {:sequence, "a sequence's tuple", [:weight, :when, :shared], "alternative"},
     {:spec_alternative, "a spec alternative's tuple", [:weight, :when, :shared], "alternative"},
     {:parent_alternative, "a parent() alternative's tuple", [:weight], "parent()"},

@@ -124,7 +124,7 @@ defmodule PropertyDamage.Next.Test.Shrink.Stock.Take do
 
   defstruct [:key, :count]
 
-  def possible?(state), do: map_size(state) > 0
+  def possible?(%{state: state}), do: map_size(state) > 0
 
   @doc "The keys a take may name, in a fixed order."
   def stocked(state), do: state |> Map.keys() |> Enum.sort()
@@ -210,7 +210,7 @@ defmodule PropertyDamage.Next.Test.Shrink.Till.Refund do
 
   defstruct [:payment]
 
-  def possible?(state), do: state.payments != []
+  def possible?(%{state: state}), do: state.payments != []
 
   def generator(state, _fields), do: %{payment: member_of(state.payments)}
 end

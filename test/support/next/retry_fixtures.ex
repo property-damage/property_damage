@@ -29,7 +29,7 @@ defmodule PropertyDamage.Next.Test.Retry.Again do
 
   defstruct [:original]
 
-  def possible?(state), do: state.sent != []
+  def possible?(%{state: state}), do: state.sent != []
 
   def generator(state, _fields), do: %{original: member_of(state.sent)}
 end

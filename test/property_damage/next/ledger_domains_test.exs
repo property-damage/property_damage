@@ -17,7 +17,7 @@ defmodule PropertyDamage.Next.LedgerDomainsTest do
   alias PropertyDamage.Corpus.{Entry, FireLog, Loader}
   alias PropertyDamage.Next
   alias PropertyDamage.Next.Engine.StreamDataSource
-  alias PropertyDamage.Next.{Failure, Gen, Journal, Model, Placeholder, Plan, Step}
+  alias PropertyDamage.Next.{Failure, Gen, Journal, Model, Placeholder, Plan, Scope, Step}
   alias PropertyDamage.Test.PatchedStreamData
 
   @corpus "corpus/next"
@@ -113,7 +113,9 @@ defmodule PropertyDamage.Next.LedgerDomainsTest do
   end
 
   defp offered(step, %{when: predicate}, state) do
-    if is_nil(predicate) or predicate.(state) not in [false, nil],
+    scope = %Scope{state: state, parent: nil, shared: %{}, predicted: %{}}
+
+    if is_nil(predicate) or predicate.(scope) not in [false, nil],
       do: [],
       else: [{step.key, :when, state}]
   end

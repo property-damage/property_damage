@@ -56,7 +56,7 @@ defmodule PropertyDamage.Next.StepSpecRunningExampleTest do
     use PropertyDamage.Next.Model
 
     import PropertyDamage.Next.StepSpec, only: [parent: 0, once: 1, recurse: 1]
-    import PropertyDamage.Next.Command, only: [event: 2]
+    import PropertyDamage.Next.Command, only: [event: 3]
     import PropertyDamage.Next.Gen, only: [integer: 1, member_of: 1]
 
     alias PropertyDamage.Next.StepSpecRunningExampleTest.{
@@ -87,10 +87,10 @@ defmodule PropertyDamage.Next.StepSpecRunningExampleTest do
         [
           {Authorize, fields: fn %{parent: p} -> %{amount: p.amount} end, as: :auth},
           {Capture,
-           fields: fn _pd, %{auth: auth} ->
+           fields: fn scope ->
              %{
-               authorization: event(auth, Authorized).authorization,
-               amount: event(auth, Authorized).amount
+               authorization: event(scope, :auth, Authorized).authorization,
+               amount: event(scope, :auth, Authorized).amount
              }
            end}
         ]
