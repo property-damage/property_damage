@@ -13,7 +13,9 @@ defmodule PropertyDamage.Next.Adapter do
   ## Steps that yield
 
   A step in a lane can let a step of the other lane run in the middle of
-  it. `execute/3` marks such a place by returning `{:yield, continuation}`.
+  it. Between two leaves of a lane step, PD may run the other lane with no
+  sign from the adapter. Inside one call, `execute/3` marks such a place by
+  returning `{:yield, continuation}`.
   The work done so far stays done. `continuation` is a function of no
   arguments that does the rest when PD calls it, and it answers as
   `execute/3` does: `{:ok, events}`, `{:error, reason}`, or
@@ -22,15 +24,15 @@ defmodule PropertyDamage.Next.Adapter do
   once, in the process that called `execute/3`, and
   `PropertyDamage.Next.Runtime.ack/2` sees the same step running as during
   `execute/3`. In the prefix, and in a plan without lanes, PD calls the
-  continuation right away. A step in a lane may yield at most `:yields`
-  times (default 1); one more yield fails the step. A lane step with
-  leaves runs all its leaves as one unit, so PD calls each of their
-  continuations right away, as in the prefix, and no bound applies. If another step fails
+  continuation right away. Each call of `execute/3` in a lane, the call of
+  one leaf, may yield at most `:yields` times (default 1); one more yield
+  fails its step. The bound is per call, so a step whose leaves each yield
+  within it may yield more often in all. If another step fails
   first, PD never calls the open continuation. `teardown/1` then runs as
   after any failure and must release whatever that continuation held. A
   raise, exit or throw in a continuation fails the step, as one in
   `execute/3` does. An adapter that never yields works unchanged: each of
-  its steps is one part that nothing interleaves.
+  its calls is one part that nothing interleaves.
 
   In a lane, the system may refuse a command that its own lane's state
   allowed, because the other lane got there first. Report such a refusal

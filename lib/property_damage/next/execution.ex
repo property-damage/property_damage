@@ -16,15 +16,17 @@ defmodule PropertyDamage.Next.Execution do
   # point being the call to that continuation, and the leaf completes at
   # the point that answers `{:ok, events}`. In a plan with one lane, and in
   # the prefix of a plan with two, each continuation is called at once.
-  # The two lanes run after the prefix, in one process: at each turn the
-  # plan's schedule picks the lane whose next point runs (see
-  # `PropertyDamage.Next.Plan`). A lane step without leaves may yield at
-  # most `yields` times. A lane step with leaves runs as one unit when its
-  # first point is scheduled: its leaves in order, each driven to
-  # completion as in the prefix, with no point of the other lane between
-  # them and no bound on its yields. A leaf's events fold, and the checks
-  # run with the leaf's command, when it completes, so steps of two lanes
-  # fold in the order they complete.
+  # The two lanes run after the prefix, in one process, one point at a
+  # time: at each turn the plan's schedule picks the lane whose next point
+  # runs (see `PropertyDamage.Next.Plan`). Each lane runs the leaves of its
+  # steps in order, a step without leaves being its own one leaf, so the
+  # other lane may run between two leaves of one step and between a yield
+  # and the point that resumes it. Each leaf may yield at most `yields`
+  # times. A schedule of whole steps, the one a model without alternatives
+  # draws, holds one integer per point; it is read as the position it
+  # counts flat, so both kinds run here. A leaf's events fold, and the
+  # checks run with the leaf's command, when it completes, so leaves of two
+  # lanes fold in the order they complete.
   #
   # With `compare_events: true`, a completed leaf's real events are first
   # compared with the events the plan predicted for it: the count, then the
@@ -35,7 +37,8 @@ defmodule PropertyDamage.Next.Execution do
   # for it; one without a stamp differs. A difference fails the leaf before
   # its checks run. `compared/3` decides which leaves are compared: no leaf
   # of a lane step is, since each lane was predicted as if the other did not
-  # run. A leaf whose call fails is not compared.
+  # run, so nothing inside the lanes is compared. A leaf whose call fails is
+  # not compared.
   #
   # Before a leaf reaches the adapter, its command and assigns are made
   # concrete. A placeholder becomes the value the system minted: the field at
@@ -170,8 +173,9 @@ defmodule PropertyDamage.Next.Execution do
 
     with {:ok, run} <- prefix(prefix, run) do
       yields = if journal.lanes, do: journal.lanes.yields, else: 0
-      lanes = %{1 => {lane_one, nil}, 2 => {lane_two, nil}}
-      interleave(lanes, run, %{schedule: schedule, yields: yields})
+      ctx = %{positions: positions(schedule, yields), yields: yields}
+      lanes = %{1 => {lane_leaves(lane_one), nil}, 2 => {lane_leaves(lane_two), nil}}
+      interleave(lanes, run, ctx)
     end
   end
 
@@ -214,9 +218,31 @@ defmodule PropertyDamage.Next.Execution do
   defp drive({:done, open, events}, run), do: complete(open, events, run)
   defp drive({:error, key, reason}, _run), do: {:error, key, reason}
 
-  # Each lane is `{steps not yet started, open step or nil}`. Lane 1's next
-  # point runs once lane 2's next point sits at or after the position the
-  # schedule gives that lane-1 point.
+  # The leaves of a lane's steps in run order, each with its step's key and
+  # its index `k` among that step's leaves, from 0.
+  defp lane_leaves(steps) do
+    for %Step{key: key} = step <- steps,
+        {leaf, k} <- Enum.with_index(leaves(step)),
+        do: %{leaf: leaf, step: key, k: k}
+  end
+
+  # The schedule as positions `{i, o}`, one per point of each lane-1 step's
+  # leaves. A schedule of whole steps holds one integer per point instead,
+  # which names the same position counted flat: `v` is
+  # `{div(v, yields + 1), rem(v, yields + 1)}`, since such a step is one
+  # leaf of `yields + 1` points.
+  defp positions(schedule, yields) do
+    Map.new(schedule, fn {key, values} ->
+      {key, Enum.map(values, &position(&1, yields))}
+    end)
+  end
+
+  defp position({_i, _o} = position, _yields), do: position
+  defp position(value, yields), do: {div(value, yields + 1), rem(value, yields + 1)}
+
+  # Each lane is `{leaves not yet started, open leaf or nil}`, an open leaf
+  # being `{leaf, open}`. Lane 1's next point runs once lane 2's next point
+  # sits at or after the position the schedule gives that lane-1 point.
   defp interleave(lanes, run, ctx) do
     case {next_point(lanes[1]), next_point(lanes[2])} do
       {nil, nil} -> :ok
@@ -226,34 +252,28 @@ defmodule PropertyDamage.Next.Execution do
     end
   end
 
-  defp next_point({_steps, %{step: {_lane, slot}, point: point}}), do: {slot, point}
-  defp next_point({[%Step{key: {_lane, slot}} | _rest], nil}), do: {slot, 1}
+  defp next_point({_leaves, {leaf, %{point: point}}}), do: {leaf, point}
+  defp next_point({[leaf | _rest], nil}), do: {leaf, 1}
   defp next_point({[], nil}), do: nil
 
-  defp runs_first?({slot, point}, {lane_two_slot, lane_two_point}, ctx) do
-    position = (lane_two_slot - 1) * (ctx.yields + 1) + (lane_two_point - 1)
-    position >= ctx.schedule |> Map.fetch!({1, slot}) |> Enum.at(point - 1)
+  # A lane-2 point's position is its step's slot, less one, and its offset
+  # among the points of that step's leaves.
+  defp runs_first?({leaf, point}, {%{step: {2, slot}} = other, other_point}, ctx) do
+    position = {slot - 1, offset(other, other_point, ctx)}
+    position >= ctx.positions |> Map.fetch!(leaf.step) |> Enum.at(offset(leaf, point, ctx))
   end
 
-  # A lane step with leaves runs whole at its first point; a lane step
-  # without leaves runs one point per turn.
+  # Where point `point` of a leaf sits among the points of its step's
+  # leaves, from 0: each leaf has `yields + 1` points.
+  defp offset(%{k: k}, point, ctx), do: k * (ctx.yields + 1) + point - 1
+
+  # Runs a lane's next point: the first point of its next leaf, or the next
+  # point of its open leaf. A leaf may yield at most `yields` times.
   defp turn(lane, lanes, run, ctx) do
-    case lanes[lane] do
-      {[%Step{leaves: [_ | _]} = step | _steps], nil} ->
-        with {:ok, run} <- whole(step, run) do
-          interleave(Map.put(lanes, lane, {rest(lanes[lane]), nil}), run, ctx)
-        end
-
-      _next ->
-        point_turn(lane, lanes, run, ctx)
-    end
-  end
-
-  defp point_turn(lane, lanes, run, ctx) do
-    answer =
+    {leaf, rest, answer} =
       case lanes[lane] do
-        {[step | _steps], nil} -> start(step, step.key, run)
-        {_steps, open} -> continue(open, run)
+        {[leaf | rest], nil} -> {leaf, rest, start(leaf.leaf, leaf.step, run)}
+        {rest, {leaf, open}} -> {leaf, rest, continue(open, run)}
       end
 
     case answer do
@@ -261,21 +281,17 @@ defmodule PropertyDamage.Next.Execution do
         {:error, step, {:raise, too_many_yields(run.adapter, ctx.yields)}}
 
       {:open, open} ->
-        interleave(Map.put(lanes, lane, {rest(lanes[lane]), open}), run, ctx)
+        interleave(Map.put(lanes, lane, {rest, {leaf, open}}), run, ctx)
 
       {:done, open, events} ->
         with {:ok, run} <- complete(open, events, run) do
-          interleave(Map.put(lanes, lane, {rest(lanes[lane]), nil}), run, ctx)
+          interleave(Map.put(lanes, lane, {rest, nil}), run, ctx)
         end
 
       {:error, key, reason} ->
         {:error, key, reason}
     end
   end
-
-  # The steps a lane has not started once its next point ran.
-  defp rest({[_started | steps], nil}), do: steps
-  defp rest({steps, _open}), do: steps
 
   defp too_many_yields(adapter, yields) do
     %ArgumentError{
