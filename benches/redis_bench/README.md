@@ -73,7 +73,7 @@ Redis you provide; the container step is then skipped entirely.
 ## Layout
 
 - `docker-compose.yml` — the dedicated Redis container
-- `config/config.exs` — endpoint resolution (reads `PD_REDIS_URL`)
+- `config/config.exs`: endpoint resolution (reads `PD_REDIS_URL`)
 - `lib/redis_bench.ex` — top module + `RedisBench.Conn` (connection helper)
 - `lib/redis_bench/commands.ex` — events + the `Increment` / `ReadValue`
   commands
