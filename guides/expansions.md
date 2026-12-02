@@ -511,11 +511,32 @@ level of its own. `StepSpec.merge/2` changes a spec without expanding it:
 it sets `fields:` and `assigns:`. A later function that merges an assign
 into every spec gives every leaf that assign:
 
+<!-- pd-doc-verify: runnable -->
 ```elixir
-# member_of/1 comes from PropertyDamage.Next.Gen.
-[TopUp]
-|> StepSpec.rewrite(once(&split/1))
-|> StepSpec.rewrite(&StepSpec.merge(&1, assigns: %{retry: member_of([false, true])}))
+defmodule Wallet.RetryModel do
+  # The quickstart's steps, with a retry assign on every leaf.
+  use PropertyDamage.Next.Model
+
+  import PropertyDamage.Next.Gen, only: [member_of: 1]
+
+  alias PropertyDamage.Next.StepSpec
+
+  def steps do
+    StepSpec.rewrite(
+      Wallet.Model.steps(),
+      &StepSpec.merge(&1, assigns: %{retry: member_of([false, true])})
+    )
+  end
+
+  def simulator, do: Wallet.Simulator
+  def command_sequence_projection, do: Wallet.Balance
+end
+
+plan = PropertyDamage.Next.plan(Wallet.RetryModel, 1)
+
+for step <- plan.steps, leaf <- step.leaves do
+  true = Map.has_key?(leaf.assigns, :retry)
+end
 ```
 
 The adapter must then acknowledge `:retry` whenever a leaf carries it
