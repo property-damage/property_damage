@@ -1,6 +1,6 @@
 # DR-077: Generation Draws a Step's Alternatives Down to Its Leaves, and a Step's Fields Reach the Generator as Written
 
-**Status:** Accepted. Amends DR-076: decisions 5 and 12 are superseded.
+**Status:** Accepted. Amends DR-076: decisions 5 and 12 are superseded. Amended by DR-083: an entry whose `when:` does not hold is withheld, so decisions 1 and 5 hold for the entries whose gate holds, and a withheld entry is neither drawn nor simulated.
 **Date:** 2026-12-01
 
 ## Context

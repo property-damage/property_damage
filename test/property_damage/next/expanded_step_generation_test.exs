@@ -110,7 +110,7 @@ defmodule PropertyDamage.Next.ExpandedStepGenerationTest do
         use PropertyDamage.Next.Model
 
         import PropertyDamage.Next.StepSpec, only: [parent: 0, once: 1], warn: false
-        import PropertyDamage.Next.Command, only: [event: 2], warn: false
+        import PropertyDamage.Next.Command, only: [event: 3], warn: false
         import PropertyDamage.Next.Gen, only: [integer: 1], warn: false
 
         alias PropertyDamage.Next.ExpandedStepGenerationTest.{
@@ -186,8 +186,8 @@ defmodule PropertyDamage.Next.ExpandedStepGenerationTest do
         [
           {Open, as: :opened},
           {Use,
-           fields: fn _pd, %{opened: events} ->
-             account = event(events, Opened).account
+           fields: fn scope ->
+             account = event(scope, :opened, Opened).account
              send(self(), {:named_account, account})
              %{account: account}
            end},
@@ -277,7 +277,7 @@ defmodule PropertyDamage.Next.ExpandedStepGenerationTest do
 
   defmodule StepFields do
     @moduledoc false
-    # A step of steps/0 whose fields: function reports PD's map.
+    # A step of steps/0 whose fields: function reports its scope.
     use PropertyDamage.Next.ExpandedStepGenerationTest.ModelBase
 
     def steps do
@@ -352,6 +352,8 @@ defmodule PropertyDamage.Next.ExpandedStepGenerationTest do
   # Whether a journal key belongs to `node` itself: its fields, assigns,
   # pick or shared values.
   defp node_key?(entry_key, node), do: is_tuple(entry_key) and elem(entry_key, 0) == node
+
+  @scope_fields [:parent, :predicted, :shared, :state]
 
   describe "the pick and the leaves" do
     test "a step that runs as it is has one leaf, under the step's key" do
@@ -483,20 +485,20 @@ defmodule PropertyDamage.Next.ExpandedStepGenerationTest do
       [step] = plan(GatedByState, 1).steps
 
       assert_received {:when_map, pd}
-      assert pd |> Map.keys() |> Enum.sort() == [:parent, :state]
+      assert pd |> Map.from_struct() |> Map.keys() |> Enum.sort() == @scope_fields
       assert pd.parent == %Right{}
       assert [%Placeholder{step: {@step, 0}}] = pd.state.accounts
       assert leaf_keys(step) == [{@step, 0}, {{@step, 1}, 0}]
     end
   end
 
-  describe "PD's map and shared values" do
+  describe "the scope and shared values" do
     test "a fields: function of a step of steps/0 gets the state, no parent and no shared values" do
       drain()
       plan(StepFields, 1)
 
       assert_received {:step_map, pd}
-      assert pd |> Map.keys() |> Enum.sort() == [:parent, :shared, :state]
+      assert pd |> Map.from_struct() |> Map.keys() |> Enum.sort() == @scope_fields
       assert pd.parent == nil
       assert pd.shared == %{}
       assert pd.state == %{accounts: [], paid: 0}
@@ -508,11 +510,11 @@ defmodule PropertyDamage.Next.ExpandedStepGenerationTest do
       [step] = plan.steps
 
       assert_received {:shared_map, shared_map}
-      assert shared_map |> Map.keys() |> Enum.sort() == [:parent, :state]
+      assert shared_map |> Map.from_struct() |> Map.keys() |> Enum.sort() == @scope_fields
       assert shared_map.parent == step.command
 
       assert_received {:first_entry_map, entry_map}
-      assert entry_map |> Map.keys() |> Enum.sort() == [:parent, :shared, :state]
+      assert entry_map |> Map.from_struct() |> Map.keys() |> Enum.sort() == @scope_fields
       assert entry_map.parent == step.command
       first = entry_map.shared.first
 

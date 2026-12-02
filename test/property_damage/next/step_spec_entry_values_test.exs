@@ -1,14 +1,14 @@
 defmodule PropertyDamage.Next.StepSpecEntryValuesTest do
   # The values a step, an entry or an alternative takes: fields:, shared:,
   # assigns: and an alternative's when:, each a map or a function of the
-  # right arity; event/2, which reads an earlier entry's predicted event;
+  # right arity; event/3, which reads an earlier entry's predicted event;
   # and assigns: as a function of the drawn command, at generation.
   use ExUnit.Case, async: true
 
   import PropertyDamage.Next.StepSpec, only: [parent: 0, once: 1]
 
   alias PropertyDamage.Next
-  alias PropertyDamage.Next.{Command, Gen, Step, StepSpec}
+  alias PropertyDamage.Next.{Command, Gen, Scope, Step, StepSpec}
   alias PropertyDamage.Next.StepSpec.Alternative
   alias PropertyDamage.Next.Test.Fixtures, as: F
   alias PropertyDamage.Next.Test.Terms
@@ -109,15 +109,23 @@ defmodule PropertyDamage.Next.StepSpecEntryValuesTest do
       assert [%StepSpec{fields: ^fields}] = sequence_of(pay).entries
     end
 
-    test "is a function of PD's map, or of PD's map and the earlier named entries" do
+    test "is a function of the scope, which also holds the earlier named entries" do
       one = fn %{parent: parent} -> %{amount: Gen.integer(1..parent.amount)} end
-      two = fn _pd, %{pay: _pay} -> %{amount: Gen.integer(1..5)} end
+      named = fn %{predicted: %{pay: _pay}} -> %{amount: Gen.integer(1..5)} end
 
       assert %StepSpec{fields: ^one} = StepSpec.merge(pay_spec(), fields: one)
       assert [%StepSpec{fields: ^one}] = StepSpec.normalize([{Pay, fields: one}])
 
-      [pay] = expand_pay([{Pay, as: :pay}, {Refund, fields: two}])
-      assert [%StepSpec{as: :pay}, %StepSpec{fields: ^two}] = sequence_of(pay).entries
+      [pay] = expand_pay([{Pay, as: :pay}, {Refund, fields: named}])
+      assert [%StepSpec{as: :pay}, %StepSpec{fields: ^named}] = sequence_of(pay).entries
+    end
+
+    test "as a function of two arguments raises at load" do
+      two = fn _pd, _named -> %{} end
+
+      refused(fn -> StepSpec.normalize([{Pay, fields: two}]) end, "fields")
+      refused(fn -> StepSpec.merge(pay_spec(), fields: two) end, "fields")
+      refused(fn -> expand_pay([{Refund, fields: two}]) end, "fields")
     end
 
     test "that is neither a map nor a function raises at load" do
@@ -135,7 +143,7 @@ defmodule PropertyDamage.Next.StepSpecEntryValuesTest do
   end
 
   describe "shared:" do
-    test "is a map or a function of PD's map, on a sequence's tuple" do
+    test "is a map or a function of the scope, on a sequence's tuple" do
       map = %{first: Gen.integer(1..3)}
       fun = fn %{parent: parent} -> %{first: Gen.integer(1..parent.amount)} end
 
@@ -155,7 +163,7 @@ defmodule PropertyDamage.Next.StepSpecEntryValuesTest do
   end
 
   describe "an alternative's when:" do
-    test "is a function of one argument, PD's map" do
+    test "is a function of one argument, the scope" do
       gate = fn %{parent: parent} -> parent.amount >= 2 end
 
       [pay] = expand_pay({[{Refund, []}], when: gate})
@@ -215,16 +223,20 @@ defmodule PropertyDamage.Next.StepSpecEntryValuesTest do
     end
   end
 
-  describe "event/2" do
+  describe "event/3" do
+    defp scope_with(predicted),
+      do: %Scope{state: %{}, parent: nil, shared: %{}, predicted: predicted}
+
     test "returns the single event of the module among an entry's predicted events" do
       authorized = %Authorized{authorization: "auth-1", amount: 7}
+      scope = scope_with(%{auth: [%Declined{amount: 1}, authorized]})
 
-      assert Command.event([%Declined{amount: 1}, authorized], Authorized) == authorized
+      assert Command.event(scope, :auth, Authorized) == authorized
     end
 
     test "raises, naming the module, when the entry predicts no such event" do
       for events <- [[], [%Declined{amount: 1}]] do
-        error = error(fn -> Command.event(events, Authorized) end)
+        error = error(fn -> Command.event(scope_with(%{auth: events}), :auth, Authorized) end)
 
         assert %ArgumentError{} = error
         assert Exception.message(error) =~ inspect(Authorized)

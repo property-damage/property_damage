@@ -23,9 +23,11 @@ defmodule PropertyDamage.Next.Generation do
   # away, under its own key, so a later entry reads the state after it. A
   # parent() entry sends its node's drawn command and draws nothing. Each
   # leaf carries the assigns of the nodes above it, merged from the step
-  # down. An entry is resolved (`StepSpec.resolve/1`) before it is drawn, one
-  # level at a time, and an expansion deeper than 32 levels below the step
-  # raises.
+  # down. An entry whose `when:` does not hold is withheld: it is neither
+  # resolved nor drawn, sent or predicted, and the entries after it keep
+  # their positions. An entry is resolved (`StepSpec.resolve/1`) before it is
+  # drawn, one level at a time, and an expansion deeper than 32 levels below
+  # the step raises.
   #
   # Keys: the step is `{lane, slot}`, with lane 0 for a one-lane plan and
   # slots counted from 1. A draw is `{step, :pick}`,
@@ -86,6 +88,7 @@ defmodule PropertyDamage.Next.Generation do
     Journal,
     Placeholder,
     Plan,
+    Scope,
     Step,
     StepSpec
   }
@@ -329,7 +332,14 @@ defmodule PropertyDamage.Next.Generation do
   end
 
   defp offered?(%StepSpec{when: nil}, _state), do: true
-  defp offered?(%StepSpec{when: predicate}, state), do: predicate.(state) not in [false, nil]
+
+  defp offered?(%StepSpec{when: predicate}, state),
+    do: holds?(predicate, scope(state, nil, %{}, %{}))
+
+  defp holds?(predicate, %Scope{} = scope), do: predicate.(scope) not in [false, nil]
+
+  defp scope(state, parent, shared, predicted),
+    do: %Scope{state: state, parent: parent, shared: shared, predicted: predicted}
 
   defp weighted(specs, seed) do
     total = specs |> Enum.map(& &1.weight) |> Enum.sum()
@@ -345,8 +355,7 @@ defmodule PropertyDamage.Next.Generation do
   defp step(%StepSpec{} = spec, key, acc) do
     spec = StepSpec.resolve(spec)
 
-    {command, assigns, acc} =
-      draw_node(spec, key, %{state: acc.state, parent: nil, shared: %{}}, %{}, acc)
+    {command, assigns, acc} = draw_node(spec, key, scope(acc.state, nil, %{}, %{}), acc)
 
     step = %Step{key: key, spec_id: spec.id, command: command, assigns: assigns}
 
@@ -363,8 +372,8 @@ defmodule PropertyDamage.Next.Generation do
   end
 
   # The command and the assigns of one node: a step or an entry.
-  defp draw_node(spec, key, pd, named, acc) do
-    {command, acc} = draw_command(spec, key, pd, named, acc)
+  defp draw_node(spec, key, scope, acc) do
+    {command, acc} = draw_command(spec, key, scope, acc)
     {assigns, acc} = draw_assigns(spec, command, key, acc)
     {command, assigns, acc}
   end
@@ -393,7 +402,7 @@ defmodule PropertyDamage.Next.Generation do
     do: {nil, [leaf(node)], predict(node.command, node.key, acc)}
 
   defp expand(%StepSpec{alternatives: alternatives} = spec, node, acc) do
-    gate = %{state: acc.state, parent: node.command}
+    gate = scope(acc.state, node.command, %{}, %{})
 
     domain =
       for {alternative, index} <- Enum.with_index(alternatives),
@@ -411,7 +420,7 @@ defmodule PropertyDamage.Next.Generation do
   defp alternative_offered?(%StepSpec.Alternative{when: nil}, _gate), do: true
 
   defp alternative_offered?(%StepSpec.Alternative{when: predicate}, gate),
-    do: predicate.(gate) not in [false, nil]
+    do: holds?(predicate, gate)
 
   defp leaf(node), do: %{key: node.key, command: node.command, assigns: node.assigns}
 
@@ -423,30 +432,44 @@ defmodule PropertyDamage.Next.Generation do
 
     {shared, acc} = draw_shared(alternative.shared, spec, node, acc)
 
-    {leaves, _named, acc} =
+    {leaves, _predicted, acc} =
       alternative.entries
       |> Enum.with_index()
-      |> Enum.reduce({[], %{}, acc}, fn {entry, position}, {leaves, named, acc} ->
-        {more, acc} =
-          run_entry(StepSpec.resolve(entry), {node.key, position}, shared, named, node, acc)
+      |> Enum.reduce({[], %{}, acc}, fn {entry, position}, {leaves, predicted, acc} ->
+        scope = scope(acc.state, node.command, shared, predicted)
 
-        named = if entry.as, do: Map.put(named, entry.as, events(more, acc)), else: named
-        {leaves ++ more, named, acc}
+        if withheld?(entry, scope) do
+          {leaves, predicted, acc}
+        else
+          {more, acc} = run_entry(StepSpec.resolve(entry), {node.key, position}, scope, node, acc)
+
+          predicted =
+            if entry.as != nil,
+              do: Map.put(predicted, entry.as, events(more, acc)),
+              else: predicted
+
+          {leaves ++ more, predicted, acc}
+        end
       end)
 
     {leaves, acc}
   end
 
+  # An entry whose `when:` does not hold is withheld: it is not resolved,
+  # drawn, sent or predicted, and the entries after it keep their keys. A
+  # `parent()` entry has no gate of its own: a `when:` it carries is that of
+  # the spec it copies, which was asked at the spec's own place.
+  defp withheld?(%StepSpec{parent_entry: true}, _scope), do: false
+  defp withheld?(%StepSpec{when: nil}, _scope), do: false
+  defp withheld?(%StepSpec{when: gate}, scope), do: not holds?(gate, scope)
+
   # A `parent()` entry sends the drawn command of its node and draws
   # nothing of its own; any other entry draws its command and assigns.
-  defp run_entry(entry, key, shared, named, node, acc) do
+  defp run_entry(entry, key, scope, node, acc) do
     {command, own, acc} =
-      if entry.parent_entry do
-        {node.command, %{}, acc}
-      else
-        pd = %{state: acc.state, parent: node.command, shared: shared}
-        draw_node(entry, key, pd, named, acc)
-      end
+      if entry.parent_entry,
+        do: {node.command, %{}, acc},
+        else: draw_node(entry, key, scope, acc)
 
     child = %{
       node
@@ -461,7 +484,7 @@ defmodule PropertyDamage.Next.Generation do
   end
 
   # The events predicted for `leaves`, in order: what a later entry's
-  # `fields:` function reads of an entry named with `as:`.
+  # `when:` and `fields:` functions read of an entry named with `as:`.
   defp events(leaves, acc), do: Enum.flat_map(leaves, &Map.fetch!(acc.predicted, &1.key))
 
   # The values every entry of a sequence sees, drawn once under the node's
@@ -471,7 +494,7 @@ defmodule PropertyDamage.Next.Generation do
   defp draw_shared(fun, spec, node, acc) when is_function(fun, 1),
     do:
       draw_shared(
-        shared_map!(fun.(%{state: acc.state, parent: node.command}), spec),
+        shared_map!(fun.(scope(acc.state, node.command, %{}, %{})), spec),
         spec,
         node,
         acc
@@ -517,12 +540,12 @@ defmodule PropertyDamage.Next.Generation do
 
   # --- The command
 
-  defp draw_command(%StepSpec{command: module} = spec, key, pd, named, acc) do
+  defp draw_command(%StepSpec{command: module} = spec, key, scope, acc) do
     {generated, written} =
       if takes_no_fields?(module) do
         {module.generator(acc.state), %{}}
       else
-        written = step_fields(spec, pd, named)
+        written = step_fields(spec, scope)
         {module.generator(acc.state, written), written}
       end
 
@@ -556,16 +579,10 @@ defmodule PropertyDamage.Next.Generation do
 
   # The fields a step writes, as `generator/2` receives them: the map, or
   # what the function returns, each key a field of the struct.
-  defp step_fields(%StepSpec{fields: nil}, _pd, _named), do: %{}
+  defp step_fields(%StepSpec{fields: nil}, _scope), do: %{}
 
-  defp step_fields(%StepSpec{fields: fields, command: module}, pd, named) do
-    values =
-      cond do
-        is_function(fields, 1) -> fields.(pd)
-        is_function(fields, 2) -> fields.(pd, named)
-        true -> fields
-      end
-
+  defp step_fields(%StepSpec{fields: fields, command: module}, scope) do
+    values = if is_function(fields, 1), do: fields.(scope), else: fields
     StepSpec.field_keys!(values, module)
   end
 
@@ -574,7 +591,7 @@ defmodule PropertyDamage.Next.Generation do
   defp computed_fields(%StepSpec{fields: fields}, written) when is_function(fields), do: written
   defp computed_fields(%StepSpec{}, _written), do: %{}
 
-  # A `fields:` function reads PD's map, so a generator it returned may
+  # A `fields:` function reads the scope, so a generator it returned may
   # depend on other draws of the step, as one a from/2 function returns
   # does. Where the generator map still holds that generator for its field,
   # the generator is wrapped with its site as `dependent/2` wraps a from/2

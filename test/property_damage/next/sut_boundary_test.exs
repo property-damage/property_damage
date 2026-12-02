@@ -37,7 +37,7 @@ defmodule PropertyDamage.Next.SutBoundaryTest do
 
     def target_of(%Refund{payment: payment}), do: Gen.member_of([payment])
 
-    def any_payment?(state), do: state.order != []
+    def any_payment?(%{state: state}), do: state.order != []
   end
 
   defmodule BoundaryModel do

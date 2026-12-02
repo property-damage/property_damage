@@ -79,10 +79,10 @@ defmodule Corpus.Next.Ledger.World do
   def apply(state, _other), do: state
 
   @doc "Whether an account is open."
-  def open?(state), do: state.account != nil
+  def open?(%{state: state}), do: state.account != nil
 
   @doc "Whether the open account holds money to withdraw."
-  def funded?(state), do: state.account != nil and state.balance > 0
+  def funded?(%{state: state}), do: state.account != nil and state.balance > 0
 end
 
 defmodule Corpus.Next.Ledger.LedgerMatch do

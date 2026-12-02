@@ -44,7 +44,7 @@ defmodule Corpus.Next.Scheme.SplitProjection do
     do: Enum.filter(state.order, &(state.payments[&1].expected > 0 and &1 not in state.refunded))
 
   @doc "Whether some payment has a balance and no refund yet."
-  def fresh?(state), do: fresh(state) != []
+  def fresh?(%{state: state}), do: fresh(state) != []
 
   @check every: Refund
   def balance_matches_model(state, _command) do

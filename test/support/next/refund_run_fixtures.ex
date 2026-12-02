@@ -39,7 +39,7 @@ defmodule PropertyDamage.Next.Test.RefundRun.Refund do
 
   defstruct [:payment, :amount]
 
-  def possible?(state), do: state.payments != []
+  def possible?(%{state: state}), do: state.payments != []
 
   def generator(state, _fields) do
     %{

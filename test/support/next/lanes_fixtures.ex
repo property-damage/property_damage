@@ -203,8 +203,8 @@ defmodule PropertyDamage.Next.Test.Lanes.Balance do
 
   def apply(state, _event), do: state
 
-  def funded?(state), do: state.balance > 0
-  def unfunded?(state), do: not state.deposited?
+  def funded?(%{state: state}), do: state.balance > 0
+  def unfunded?(%{state: state}), do: not state.deposited?
 
   @check every: Withdraw
   def never_overdrawn(%{balance: balance, reported: reported}, _command) do

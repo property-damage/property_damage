@@ -66,7 +66,7 @@ defmodule Corpus.Next.Card.Refund do
   use PropertyDamage.Next.Command
   defstruct [:payment, :amount]
 
-  def possible?(state), do: refundable(state) != []
+  def possible?(%{state: state}), do: refundable(state) != []
 
   @doc "The payments with an amount left to refund, in the order they were made."
   def refundable(state), do: for(id <- state.order, state.payments[id] > 0, do: id)
@@ -152,7 +152,7 @@ end
 defmodule Corpus.Next.Card.Functions do
   @moduledoc "The functions that rewrite the steps of `Corpus.Next.Card.Model`."
   import PropertyDamage.Next.StepSpec, only: [parent: 0]
-  import PropertyDamage.Next.Command, only: [event: 2]
+  import PropertyDamage.Next.Command, only: [event: 3]
   import PropertyDamage.Next.Gen, only: [integer: 1, member_of: 1]
 
   alias Corpus.Next.Card.Events.Authorized
@@ -166,10 +166,10 @@ defmodule Corpus.Next.Card.Functions do
       [
         {Authorize, fields: fn %{parent: p} -> %{amount: p.amount} end, as: :auth},
         {Capture,
-         fields: fn _pd, %{auth: auth} ->
+         fields: fn scope ->
            %{
-             authorization: event(auth, Authorized).authorization,
-             amount: event(auth, Authorized).amount
+             authorization: event(scope, :auth, Authorized).authorization,
+             amount: event(scope, :auth, Authorized).amount
            }
          end}
       ]

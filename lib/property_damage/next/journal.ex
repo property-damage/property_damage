@@ -12,8 +12,8 @@ defmodule PropertyDamage.Next.Journal do
   and the keys of its assigns. For a
   spec with alternatives it also covers each alternative, recursively: its
   weight, whether it has a `when:` and a `shared:`, and its entries, with
-  each entry's command module, name (`as:`), whether it is a `parent()`
-  entry, and the keys of its fields and assigns where those are maps. A
+  each entry's command module, name (`as:`), whether it has a `when:`,
+  whether it is a `parent()` entry, and the keys of its fields and assigns where those are maps. A
   spec that sets `fields:`, or an assigns function, adds that to its
   description. It does not cover functions or values, so an edit inside a
   `when:` function, a `fields:` function or an assigns function, or a new
@@ -182,11 +182,11 @@ defmodule PropertyDamage.Next.Journal do
   # existed, so a journal saved on such a model keeps its fingerprint. The
   # two empty lists stand where the keys of the removed command options and
   # of the removed command changes were, and keep that shape.
-  defp describe(%StepSpec{} = spec) do
+  defp describe(%StepSpec{} = spec, extra \\ []) do
     base =
       {spec.command, spec.id, spec.weight, [], [], spec.assigns |> Map.keys() |> Enum.sort()}
 
-    case describe_parts(spec) do
+    case describe_parts(spec) ++ extra do
       [] -> base
       parts -> Tuple.insert_at(base, tuple_size(base), parts)
     end
@@ -201,16 +201,29 @@ defmodule PropertyDamage.Next.Journal do
       pending: Enum.map(spec.pending, fn {_fun, mode, role} -> {mode, role} end),
       alternatives: Enum.map(spec.alternatives, &describe_alternative/1)
     ]
-    |> Enum.reject(fn {_part, value} -> value in [nil, false, 0, []] end)
+    # Only nil means an entry has no name: false and 0 are names.
+    |> Enum.reject(fn
+      {:as, name} -> name == nil
+      {_part, value} -> value in [nil, false, 0, []]
+    end)
   end
 
   defp describe_alternative(%StepSpec.Alternative{entries: :parent} = alternative),
     do: {:parent, alternative.weight, alternative.when != nil, values_shape(alternative.shared)}
 
   defp describe_alternative(%StepSpec.Alternative{entries: entries} = alternative) do
-    {Enum.map(entries, &describe/1), alternative.weight, alternative.when != nil,
+    {Enum.map(entries, &describe_entry/1), alternative.weight, alternative.when != nil,
      values_shape(alternative.shared)}
   end
+
+  # An entry with a gate adds that to its description, as an alternative's
+  # `when:` does; one without describes as it did before entries had gates.
+  # A `parent()` entry has no gate of its own (see the generation of a
+  # sequence), and a step's own `when:` is not described.
+  defp describe_entry(%StepSpec{when: gate, parent_entry: false} = entry) when gate != nil,
+    do: describe(entry, gated: true)
+
+  defp describe_entry(%StepSpec{} = entry), do: describe(entry)
 
   defp values_shape(nil), do: nil
   defp values_shape(%{} = map), do: {:map, map |> Map.keys() |> Enum.sort()}

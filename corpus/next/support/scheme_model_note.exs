@@ -71,7 +71,7 @@ defmodule Corpus.Next.Scheme.Noted.Projection do
   def apply(state, _event), do: state
 
   @doc "Whether some payment still has a balance to refund."
-  def refundable?(state), do: first_refundable(state) != nil
+  def refundable?(%{state: state}), do: first_refundable(state) != nil
 
   @doc "The first payment, in the order they were made, that still has a balance."
   def first_refundable(state), do: Enum.find(state.order, &(state.payments[&1].expected > 0))

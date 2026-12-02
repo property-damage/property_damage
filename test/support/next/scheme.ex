@@ -61,7 +61,7 @@ defmodule PropertyDamage.Next.Test.Scheme.Refund do
   defstruct [:payment, :amount, :idempotency_key]
 
   # The model's `when:`: a refund is offered only if this holds.
-  def possible?(state), do: refundable(state) != []
+  def possible?(%{state: state}), do: refundable(state) != []
 
   def generator(state, fields) do
     Map.merge(
@@ -108,7 +108,7 @@ defmodule PropertyDamage.Next.Test.Scheme.CurrencyRefund do
 
   defstruct [:payment, :currency, :amount]
 
-  def possible?(state), do: Refund.possible?(state)
+  def possible?(scope), do: Refund.possible?(scope)
 
   def generator(state, _fields) do
     %{

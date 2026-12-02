@@ -50,10 +50,24 @@ defmodule PropertyDamage.Next.Command do
 
   A step `{Refund, fields: %{currency: :usd}}` sends refunds in dollars, and
   one with `fields: fn %{state: state} -> ... end` computes its fields
-  from the predicted state at each draw.
+  from the predicted state at each draw: a `fields:` function receives one
+  `PropertyDamage.Next.Scope`, whose `state` field holds that state.
+
+  In a sequence, a later entry reads what an earlier, named entry was
+  predicted to produce with `event/3`, and its `when:` asks with `event?/3`:
+
+      [
+        {Authorize, as: :auth},
+        {Capture,
+         when: fn scope -> event?(scope, :auth, Authorized) end,
+         fields: fn scope -> %{amount: event(scope, :auth, Authorized).amount} end}
+      ]
+
+  `event/3` and `event?/3` are not imported by `use`: call them as
+  `PropertyDamage.Next.Command.event/3`, or import them.
   """
 
-  alias PropertyDamage.Next.From
+  alias PropertyDamage.Next.{From, Scope}
 
   @doc """
   The fields this command draws, as a map from field name to value or
@@ -101,31 +115,66 @@ defmodule PropertyDamage.Next.Command do
   end
 
   @doc """
-  Reads the predicted event of `module` from the events an entry predicts.
+  Reads the event of `module` that the earlier entry named `name` was
+  predicted to produce.
 
-  `events` is the list of events the simulator predicts for an earlier,
-  named entry of a sequence, and `module` is the module of the event to
-  read. Use it in a `fields:` function to carry a value the earlier entry
-  produced into a later entry. It returns the one event of `module`, and
-  raises `ArgumentError`, naming `module`, when `events` holds none or
-  several.
+  `scope` is the `PropertyDamage.Next.Scope` a `when:` or `fields:`
+  function of an entry receives, and `name` is the `as:` name of an earlier
+  entry of the same sequence. Use it to carry a value the earlier entry
+  produced into a later entry. It returns the one event of `module` in
+  `scope.predicted[name]`.
+
+  Raises `ArgumentError`, naming `module`, when the entry predicted none or
+  several events of `module`, and naming `name` when no earlier entry of the
+  sequence was predicted under that name, a withheld entry included. A gate
+  that only asks whether the event is there calls `event?/3`.
   """
-  @spec event([struct()], module()) :: struct()
-  def event(events, module) when is_list(events) and is_atom(module) do
-    case Enum.filter(events, &match?(%{__struct__: ^module}, &1)) do
-      [event] ->
-        event
+  @spec event(Scope.t(), term(), module()) :: struct()
+  def event(%Scope{predicted: predicted}, name, module) when is_atom(module) do
+    case Map.fetch(predicted, name) do
+      {:ok, events} ->
+        case of_module(events, module) do
+          [event] ->
+            event
 
-      [] ->
-        raise ArgumentError,
-              "the entry predicts no #{inspect(module)} event, so event/2 has nothing to read"
+          [] ->
+            raise ArgumentError,
+                  "the entry #{inspect(name)} predicts no #{inspect(module)} event, " <>
+                    "so event/3 has nothing to read"
 
-      several ->
+          several ->
+            raise ArgumentError,
+                  "the entry #{inspect(name)} predicts #{length(several)} " <>
+                    "#{inspect(module)} events, so event/3 cannot tell which to read"
+        end
+
+      :error ->
         raise ArgumentError,
-              "the entry predicts #{length(several)} #{inspect(module)} events, " <>
-                "so event/2 cannot tell which to read"
+              "no earlier entry of this sequence was predicted under the name " <>
+                "#{inspect(name)}, so event/3 has nothing to read; an entry whose " <>
+                "when: did not hold is not predicted"
     end
   end
+
+  @doc """
+  Whether the earlier entry named `name` was predicted to produce exactly
+  one event of `module`.
+
+  `scope` and `name` are as in `event/3`. It returns `false` when the entry
+  predicted none or several events of `module`, and when no earlier entry
+  of the sequence was predicted under `name`, a withheld entry included. It
+  never raises for those cases, so an entry's `when:` can call it to send
+  the entry only after the earlier one is predicted to succeed.
+  """
+  @spec event?(Scope.t(), term(), module()) :: boolean()
+  def event?(%Scope{predicted: predicted}, name, module) when is_atom(module) do
+    case Map.fetch(predicted, name) do
+      {:ok, events} -> match?([_one], of_module(events, module))
+      :error -> false
+    end
+  end
+
+  defp of_module(events, module), do: Enum.filter(events, &match?(%{__struct__: ^module}, &1))
 
   @doc "Whether `module` is a command module: one that uses `PropertyDamage.Next.Command`."
   @spec command_module?(module()) :: boolean()

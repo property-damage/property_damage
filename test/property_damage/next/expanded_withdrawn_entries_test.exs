@@ -33,7 +33,7 @@ defmodule PropertyDamage.Next.ExpandedWithdrawnEntriesTest do
     use PropertyDamage.Next.Command
     defstruct [:payment, :amount]
 
-    def possible?(state), do: refundable(state) != []
+    def possible?(%{state: state}), do: refundable(state) != []
 
     @doc "Payments with more than 1 left to refund, in the order they were made."
     def refundable(state), do: for(id <- state.order, state.payments[id] > 1, do: id)

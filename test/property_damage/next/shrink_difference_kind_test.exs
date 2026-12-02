@@ -44,7 +44,7 @@ defmodule PropertyDamage.Next.ShrinkDifferenceKindTest do
     use PropertyDamage.Next.Command
     defstruct [:payment, :amount]
 
-    def possible?(state), do: state.order != []
+    def possible?(%{state: state}), do: state.order != []
 
     def generator(state, fields),
       do: Map.merge(%{payment: member_of(state.order), amount: integer(1..100)}, fields)

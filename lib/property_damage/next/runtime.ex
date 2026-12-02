@@ -16,7 +16,7 @@ defmodule PropertyDamage.Next.Runtime do
 
   @opaque t :: %__MODULE__{}
 
-  @scope_key {__MODULE__, :running_step}
+  @running_key {__MODULE__, :running_step}
 
   @doc """
   Acknowledges that the adapter acted on the assign `key` of the command it
@@ -48,23 +48,23 @@ defmodule PropertyDamage.Next.Runtime do
   def ack(%__MODULE__{}, key) when is_atom(key), do: do_ack(key)
 
   defp do_ack(key) do
-    case find_scope() do
+    case find_running() do
       nil ->
         raise ArgumentError,
               "Runtime.ack/2 was called outside a step: acknowledge an assign " <>
                 "from the adapter's execute/3, or from a process it started with a Task"
 
-      %{ignored: ignored, target: target} = scope ->
+      %{ignored: ignored, target: target} = running ->
         cond do
           key in ignored ->
             raise AcknowledgedIgnoredAssignError, key: key, target: target
 
-          key not in scope.set ->
-            raise AcknowledgedUnsetAssignError, key: key, assigns: scope.set
+          key not in running.set ->
+            raise AcknowledgedUnsetAssignError, key: key, assigns: running.set
 
           true ->
-            if scope.counts,
-              do: AssignCounts.record_acknowledged(scope.counts, target, scope.command, key)
+            if running.counts,
+              do: AssignCounts.record_acknowledged(running.counts, target, running.command, key)
 
             :ok
         end
@@ -72,32 +72,33 @@ defmodule PropertyDamage.Next.Runtime do
   end
 
   @doc false
-  # Makes `scope` the running step of the calling process for the length of
-  # `fun`. A scope is `%{target:, command:, set:, ignored:, counts:}`.
-  def with_step(scope, fun) do
-    Process.put(@scope_key, scope)
+  # Makes `running` the running step of the calling process for the length
+  # of `fun`. A running step is `%{target:, command:, set:, ignored:,
+  # counts:}`.
+  def with_step(running, fun) do
+    Process.put(@running_key, running)
 
     try do
       fun.()
     after
-      Process.delete(@scope_key)
+      Process.delete(@running_key)
     end
   end
 
-  defp find_scope do
+  defp find_running do
     [self() | Process.get(:"$callers", [])]
     |> Enum.find_value(fn
-      pid when pid == self() -> Process.get(@scope_key)
-      pid when is_pid(pid) and node(pid) == node() -> scope_of(pid)
+      pid when pid == self() -> Process.get(@running_key)
+      pid when is_pid(pid) and node(pid) == node() -> running_of(pid)
       _ -> nil
     end)
   end
 
-  defp scope_of(pid) do
+  defp running_of(pid) do
     case Process.info(pid, :dictionary) do
       {:dictionary, dictionary} ->
-        case List.keyfind(dictionary, @scope_key, 0) do
-          {_, scope} -> scope
+        case List.keyfind(dictionary, @running_key, 0) do
+          {_, running} -> running
           nil -> nil
         end
 
