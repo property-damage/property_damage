@@ -139,9 +139,10 @@ defmodule PropertyDamage.Next do
     * `:engine` - the module that draws each value (default
       `PropertyDamage.Next.Engine.Native`)
     * `:dependent_stream_data` - `:warn` (default) or `:raise`: what to do
-      when a `from/2` function or a dependent assign returns a StreamData
-      generator the engine cannot fit. `:warn` draws it, logs one warning
-      per site and lists the site in the plan's `kept`; `:raise` raises
+      when a `from/2` function, a `fields:` function or a dependent assign
+      returns a StreamData generator the engine cannot fit. `:warn` draws
+      it, logs one warning per site and lists the site in the plan's
+      `kept`; `:raise` raises
       `PropertyDamage.Next.DependentStreamDataError` at its first draw. See
       `PropertyDamage.Next.Engine`.
 
@@ -272,7 +273,10 @@ defmodule PropertyDamage.Next do
     * `:ignored_assigns` - the assign keys the target's adapter never acts
       on (default `[]`). `:adapter`, `:config` and `:ignored_assigns`
       describe the run's one target. A key that no spec of the model sets
-      raises `ArgumentError` before the first plan; an adapter that
+      raises `ArgumentError` before the first plan. The check reads the keys
+      of `assigns:` maps only: it cannot see the keys an `assigns:` function
+      returns, since the function runs at a draw, so while any spec of the
+      model holds such a function it refuses no key. An adapter that
       acknowledges an ignored key raises
       `PropertyDamage.Next.AcknowledgedIgnoredAssignError` (see
       `PropertyDamage.Next.Runtime.ack/2`)

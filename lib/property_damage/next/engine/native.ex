@@ -25,8 +25,8 @@ defmodule PropertyDamage.Next.Engine.Native do
   changed generator gives a value it can draw. An entry of another kind is
   replaced by a fresh draw from the key's seed.
 
-  A generator that a `from/2` function or a dependent assign returned
-  arrives wrapped in `PropertyDamage.Next.Engine.Dependent` when it is not
+  A generator that a `from/2` function, a `fields:` function or a dependent
+  assign returned arrives wrapped in `PropertyDamage.Next.Engine.Dependent` when it is not
   a PD description. This engine draws the wrapped generator as any other
   StreamData generator, path included, so after its source changes the
   value follows the stored path on the new generator. It cannot fit that

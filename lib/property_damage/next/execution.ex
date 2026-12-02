@@ -364,10 +364,17 @@ defmodule PropertyDamage.Next.Execution do
   defp complete(%{key: key, step: step, command: command}, events, run) do
     run = %{run | events: Map.put(run.events, key, events)}
 
-    with :ok <- compare(run, step, key, events),
-         {:ok, checks} <- Checks.step(run.checks, command, events) do
-      {:ok, %{run | checks: checks}}
-    else
+    # The comparison sits outside the rescue below: a plan without a
+    # prediction for the leaf is a fault of the engine, not of the system.
+    case compare(run, step, key, events) do
+      :ok -> fold(run, step, command, events)
+      {:error, reason} -> {:error, step, reason}
+    end
+  end
+
+  defp fold(run, step, command, events) do
+    case Checks.step(run.checks, command, events) do
+      {:ok, checks} -> {:ok, %{run | checks: checks}}
       {:error, reason} -> {:error, step, reason}
     end
   rescue
@@ -381,14 +388,19 @@ defmodule PropertyDamage.Next.Execution do
   # Whether leaf `key` of step `step` is compared with its prediction, and
   # the reason a difference fails it with. No leaf is compared when the
   # option is off, nor a leaf of a lane step, since each lane was predicted
-  # as if the other did not run, nor a leaf the plan predicted nothing for.
+  # as if the other did not run. A plan holds a prediction for every leaf it
+  # sends, so a leaf without one breaks an invariant of the engine: it raises.
   defp compared(%{compare: false}, _step, _key), do: :skip
   defp compared(_run, {lane, _slot}, _key) when lane in [1, 2], do: :skip
 
   defp compared(run, _step, key) do
     case Map.fetch(run.predicted, key) do
-      {:ok, predicted} -> {:compare, predicted, &{:events_differ, key, predicted, &1}}
-      :error -> :skip
+      {:ok, predicted} ->
+        {:compare, predicted, &{:events_differ, key, predicted, &1}}
+
+      :error ->
+        raise "the plan holds no prediction for leaf #{inspect(key)}, so its events " <>
+                "cannot be compared"
     end
   end
 

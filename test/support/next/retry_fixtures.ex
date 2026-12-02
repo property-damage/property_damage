@@ -17,7 +17,7 @@ defmodule PropertyDamage.Next.Test.Retry.Pay do
 
   defstruct [:amount, :key, :request]
 
-  def generator(_state, _opts) do
+  def generator(_state, _fields) do
     %{amount: integer(1..1_000), key: mint_per_run(:uuid), request: mint_per_run(:uuid)}
   end
 end
@@ -31,7 +31,7 @@ defmodule PropertyDamage.Next.Test.Retry.Again do
 
   def possible?(state), do: state.sent != []
 
-  def generator(state, _opts), do: %{original: member_of(state.sent)}
+  def generator(state, _fields), do: %{original: member_of(state.sent)}
 end
 
 defmodule PropertyDamage.Next.Test.Retry.Projection do

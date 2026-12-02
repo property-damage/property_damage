@@ -48,7 +48,7 @@ defmodule PropertyDamage.Next.Test.Scheme.Pay do
 
   defstruct [:amount, :idempotency_key]
 
-  def generator(_state, _opts),
+  def generator(_state, _fields),
     do: %{amount: integer(1..1_000), idempotency_key: mint_per_run(:uuid)}
 end
 
@@ -95,7 +95,7 @@ defmodule PropertyDamage.Next.Test.Scheme.RefundedTotal do
 
   defstruct [:payment]
 
-  def generator(state, _opts), do: %{payment: member_of(state.order)}
+  def generator(state, _fields), do: %{payment: member_of(state.order)}
 end
 
 defmodule PropertyDamage.Next.Test.Scheme.CurrencyRefund do
@@ -110,7 +110,7 @@ defmodule PropertyDamage.Next.Test.Scheme.CurrencyRefund do
 
   def possible?(state), do: Refund.possible?(state)
 
-  def generator(state, _opts) do
+  def generator(state, _fields) do
     %{
       payment: member_of(Refund.refundable(state)),
       currency: member_of(state.settlement_currencies),
@@ -137,7 +137,7 @@ defmodule PropertyDamage.Next.Test.Scheme.Lookup do
 
   defstruct [:payment, :expected_amount]
 
-  def generator(state, _opts) do
+  def generator(state, _fields) do
     %{
       payment: member_of(state.order),
       expected_amount:

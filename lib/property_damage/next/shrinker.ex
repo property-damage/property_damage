@@ -58,9 +58,13 @@ defmodule PropertyDamage.Next.Shrinker do
   #      point positioned earlier than the point before it runs right after
   #      that point, so removing `a` alone would move `b` earlier. Handing
   #      the position to `b`'s first point is enough, since each later point
-  #      of `b` runs no earlier than the one before it. A schedule of whole
-  #      steps gets no candidate. The first hand-over adopted starts the
-  #      rounds again from pass 2;
+  #      of `b` runs no earlier than the one before it. Every point of `a`
+  #      counts, the point of a yield included, since the shrinker has no
+  #      record of which points ran: a yield point that never ran changes
+  #      nothing in the execution, so pass 3 puts it at the lowest position
+  #      before any round that adopts nothing. A schedule of whole steps
+  #      gets no candidate. The first hand-over adopted starts the rounds
+  #      again from pass 2;
   #   6. only after a round in which passes 2 to 5 adopted nothing: lift a
   #      child, for a failure that needs fewer levels of expansion. An
   #      expanded node is the step or an entry below it with a leaf of the

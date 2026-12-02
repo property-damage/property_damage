@@ -1,11 +1,11 @@
 defmodule PropertyDamage.Next.DependentStreamDataError do
   @moduledoc """
   Raised in raise mode (`dependent_stream_data: :raise`) when a `from/2`
-  function or a dependent assign returns a StreamData generator that the
-  engine cannot fit.
+  function, a `fields:` function or a dependent assign returns a StreamData
+  generator that the engine cannot fit.
 
   `site` names where it was returned, as
-  `%{site: :field | :assign, command: module, key: atom, spec: id | nil}`
+  `%{site: :field | :fields | :assign, command: module, key: atom, spec: id | nil}`
   (see `PropertyDamage.Next.Engine.Dependent`). The message names the
   command module and the field or assign, and lists PD's descriptions to
   return instead.
@@ -38,6 +38,9 @@ defmodule PropertyDamage.Next.DependentStreamDataError do
 
   defp returned(%{site: :field, command: module, key: field}),
     do: "#{inspect(module)}, field #{inspect(field)}: the from/2 function returned"
+
+  defp returned(%{site: :fields, command: module, key: field}),
+    do: "#{inspect(module)}, field #{inspect(field)}: the fields: function returned"
 
   defp returned(%{site: :assign, command: module, key: key, spec: id}),
     do:

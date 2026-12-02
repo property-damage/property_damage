@@ -11,7 +11,7 @@ defmodule PropertyDamage.Next.Test.Pair.Nested do
 
   defstruct [:pair]
 
-  def generator(_state, _opts),
+  def generator(_state, _fields),
     do: %{pair: fixed_map(a: integer(1..100), b: integer(1..100))}
 end
 

@@ -28,7 +28,7 @@ defmodule PropertyDamage.Next.RetryCheckTest do
 
     defstruct [:name, :key]
 
-    def generator(_state, _opts), do: %{name: integer(1..5), key: mint_per_run(:uuid)}
+    def generator(_state, _fields), do: %{name: integer(1..5), key: mint_per_run(:uuid)}
   end
 
   defmodule Directory do

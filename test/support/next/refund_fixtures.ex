@@ -77,7 +77,7 @@ defmodule PropertyDamage.Next.Test.FullRefund.Pay do
 
   defstruct [:amount]
 
-  def generator(_state, _opts), do: %{amount: integer(1..1_000)}
+  def generator(_state, _fields), do: %{amount: integer(1..1_000)}
 end
 
 defmodule PropertyDamage.Next.Test.FullRefund.Refund do
@@ -92,7 +92,7 @@ defmodule PropertyDamage.Next.Test.FullRefund.Refund do
   @doc "Payments with a balance above 0, in the order they were made."
   def refundable(state), do: for(id <- state.order, state.payments[id].expected > 0, do: id)
 
-  def generator(state, _opts) do
+  def generator(state, _fields) do
     %{
       payment: member_of(refundable(state)),
       amount: from(:payment, fn id -> integer(1..state.payments[id].expected) end)
@@ -109,7 +109,7 @@ defmodule PropertyDamage.Next.Test.FullRefund.Memo do
 
   defstruct [:limit, :text]
 
-  def generator(_state, _opts) do
+  def generator(_state, _fields) do
     %{
       limit: integer(1..8),
       text: from(:limit, fn limit -> StreamData.string(:alphanumeric, max_length: limit) end)

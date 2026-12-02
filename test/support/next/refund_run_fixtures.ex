@@ -29,7 +29,7 @@ defmodule PropertyDamage.Next.Test.RefundRun.Pay do
 
   defstruct [:amount]
 
-  def generator(_state, _opts), do: %{amount: integer(1..1_000)}
+  def generator(_state, _fields), do: %{amount: integer(1..1_000)}
 end
 
 defmodule PropertyDamage.Next.Test.RefundRun.Refund do
@@ -41,7 +41,7 @@ defmodule PropertyDamage.Next.Test.RefundRun.Refund do
 
   def possible?(state), do: state.payments != []
 
-  def generator(state, _opts) do
+  def generator(state, _fields) do
     %{
       payment: member_of(state.payments),
       amount: from(:payment, fn payment -> integer(1..Map.fetch!(state.amounts, payment)) end)

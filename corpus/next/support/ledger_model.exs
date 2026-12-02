@@ -34,7 +34,7 @@ defmodule Corpus.Next.Ledger.Open do
 
   defstruct [:currency]
 
-  def generator(_state, _opts), do: %{currency: member_of(["USD"])}
+  def generator(_state, _fields), do: %{currency: member_of(["USD"])}
 end
 
 defmodule Corpus.Next.Ledger.Deposit do
@@ -43,7 +43,7 @@ defmodule Corpus.Next.Ledger.Deposit do
 
   defstruct [:account_id, :amount]
 
-  def generator(state, _opts),
+  def generator(state, _fields),
     do: %{account_id: member_of([state.account]), amount: integer(1..20)}
 end
 
@@ -56,7 +56,7 @@ defmodule Corpus.Next.Ledger.Withdraw do
 
   defstruct [:account_id, :amount]
 
-  def generator(state, _opts),
+  def generator(state, _fields),
     do: %{account_id: member_of([state.account]), amount: integer(1..state.balance)}
 end
 

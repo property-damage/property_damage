@@ -26,7 +26,7 @@ defmodule Corpus.Next.KeyValue.Set do
 
   defstruct [:key, :value]
 
-  def generator(_state, _opts) do
+  def generator(_state, _fields) do
     %{key: member_of(["k0", "k1", "k2"]), value: string(:alphanumeric, max_length: 6)}
   end
 end
@@ -37,7 +37,7 @@ defmodule Corpus.Next.KeyValue.Get do
 
   defstruct [:key]
 
-  def generator(_state, _opts), do: %{key: member_of(["k0", "k1", "k2"])}
+  def generator(_state, _fields), do: %{key: member_of(["k0", "k1", "k2"])}
 end
 
 defmodule Corpus.Next.KeyValue.Projection do

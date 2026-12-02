@@ -124,7 +124,7 @@ defmodule PropertyDamage.Next.Checks do
     for %{name: name} <- compares(projection) do
       raise ArgumentError,
             "#{inspect(projection)}.#{name}/2 declares @compare, which is not supported " <>
-              "by this engine: it runs each plan once, so there is nothing to compare"
+              "by this engine: a run has one target, so there is nothing to compare"
     end
 
     :ok

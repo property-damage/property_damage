@@ -72,17 +72,46 @@ defmodule Corpus.Next.Express.Refund do
   end
 end
 
+defmodule Corpus.Next.Express.Assigned.Refund do
+  @moduledoc """
+  Refund part of a payment that has no refund yet, like
+  `Corpus.Next.Express.Refund` but without an express field: the express flag
+  of a refund is an assign of its leaf, so a plan shows it there and nowhere
+  else.
+  """
+  use PropertyDamage.Next.Command
+  defstruct [:payment, :amount]
+
+  alias Corpus.Next.Express
+
+  defdelegate possible?(state), to: Express.Refund
+
+  def generator(state, fields), do: state |> own(fields) |> Map.merge(fields)
+
+  defp own(_state, %{payment: _, amount: _}), do: %{}
+
+  defp own(state, _fields) do
+    %{
+      payment: member_of(Express.Refund.fresh(state)),
+      amount: from(:payment, fn id -> integer(1..(state.payments[id].amount - 1)) end)
+    }
+  end
+end
+
 defmodule Corpus.Next.Express.Simulator do
   @moduledoc "Predicts the events of a command before any service exists."
   @behaviour PropertyDamage.Model.Simulator
 
   alias Corpus.Next.Express.Events.{Paid, Refunded}
-  alias Corpus.Next.Express.{Pay, Refund}
+  alias Corpus.Next.Express.{Assigned, Pay, Refund}
 
   @impl true
   def simulate(%Pay{amount: amount}, _state), do: [%Paid{amount: amount}]
 
   def simulate(%Refund{payment: id, amount: amount}, _state),
+    do: [%Refunded{payment: id, amount: amount}]
+
+  def simulate(%Assigned.Refund{payment: id, amount: amount}, _state),
     do: [%Refunded{payment: id, amount: amount}]
 end
 
@@ -115,18 +144,19 @@ defmodule Corpus.Next.Express.Functions do
   import PropertyDamage.Next.StepSpec, only: [parent: 0]
   import PropertyDamage.Next.Gen, only: [integer: 1, member_of: 1]
 
-  alias Corpus.Next.Express.Refund
+  alias Corpus.Next.Express.{Assigned, Refund}
   alias PropertyDamage.Next.StepSpec
 
   @doc "A refund runs as it is, or as two refunds that add up to it."
-  def split_refund(%StepSpec{command: Refund}), do: split([])
+  def split_refund(%StepSpec{command: Refund}), do: split(Refund, [])
   def split_refund(spec), do: spec
 
   @doc """
-  Like `split_refund/1`, with an express assign on each entry of the split.
+  Like `split_refund/1` for an `Assigned.Refund`, with an express assign on each
+  entry of the split.
   """
-  def split_refund_with_assign(%StepSpec{command: Refund}),
-    do: split(assigns: %{express: member_of([false, true])})
+  def split_refund_with_assign(%StepSpec{command: Assigned.Refund}),
+    do: split(Assigned.Refund, assigns: %{express: member_of([false, true])})
 
   def split_refund_with_assign(spec), do: spec
 
@@ -140,14 +170,14 @@ defmodule Corpus.Next.Express.Functions do
 
   def express(spec), do: spec
 
-  defp split(extra) do
+  defp split(refund, extra) do
     [
       parent(),
       {[
-         {Refund,
+         {refund,
           [fields: fn %{parent: p, shared: s} -> %{payment: p.payment, amount: s.first} end] ++
             extra},
-         {Refund,
+         {refund,
           [
             fields: fn %{parent: p, shared: s} ->
               %{payment: p.payment, amount: p.amount - s.first}
@@ -185,18 +215,18 @@ end
 defmodule Corpus.Next.Express.AssignModel do
   @moduledoc """
   Pays and refunds, where each refund splits at any depth and each entry of
-  a split draws its express flag as an assign. The command's express field
-  stays false, so the service reads the flag from the assigns of the leaf.
+  a split draws its express flag as an assign. Its refund command has no
+  express field, so the service reads the flag from the assigns of the leaf.
   """
   use PropertyDamage.Next.Model
 
   import PropertyDamage.Next.StepSpec, only: [recurse: 1]
 
-  alias Corpus.Next.Express.{Functions, Pay, Payments, Refund, Simulator}
+  alias Corpus.Next.Express.{Assigned, Functions, Pay, Payments, Simulator}
   alias PropertyDamage.Next.StepSpec
 
   def steps do
-    [{Pay, weight: 2}, {Refund, weight: 3, when: &Refund.possible?/1}]
+    [{Pay, weight: 2}, {Assigned.Refund, weight: 3, when: &Assigned.Refund.possible?/1}]
     |> StepSpec.rewrite(recurse(&Functions.split_refund_with_assign/1))
   end
 
@@ -301,7 +331,7 @@ defmodule Corpus.Next.Express.AssignAdapter do
   """
   @behaviour PropertyDamage.Next.Adapter
 
-  alias Corpus.Next.Express.{Pay, Refund, Service}
+  alias Corpus.Next.Express.{Assigned, Pay, Service}
   alias PropertyDamage.Next.Runtime
 
   @impl true
@@ -320,7 +350,7 @@ defmodule Corpus.Next.Express.AssignAdapter do
   def execute(%Pay{amount: amount}, _assigns, %{service: service}),
     do: Service.pay(service, amount)
 
-  def execute(%Refund{payment: id, amount: amount}, assigns, context) do
+  def execute(%Assigned.Refund{payment: id, amount: amount}, assigns, context) do
     express? = Map.get(assigns, :express) == true
     if express?, do: Runtime.ack(context.runtime, :express)
     Service.refund(context.service, id, amount, express?)

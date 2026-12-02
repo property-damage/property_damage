@@ -58,8 +58,10 @@ defmodule PropertyDamage.Next.Generation do
   # raises. Drawing the schedule last leaves every key of the prefix and of
   # the lanes drawn as it would be without one.
   #
-  # A generator that a from/2 function or an assigns: function returns, when
-  # it is not a PD description, reaches the engine wrapped with its site.
+  # A generator that a from/2 function, a fields: function or an assigns:
+  # function returns, when it is not a PD description, reaches the engine
+  # wrapped with its site. For a fields: function, that holds where the
+  # command's generator map still holds the generator for its field.
   # Unless the engine says it fits such a value, the site goes on the plan's
   # kept list, or, in raise mode, generation raises at its first draw.
   #
@@ -492,16 +494,21 @@ defmodule PropertyDamage.Next.Generation do
   # --- The command
 
   defp draw_command(%StepSpec{command: module} = spec, key, pd, named, acc) do
-    generated =
-      if takes_no_fields?(module),
-        do: module.generator(acc.state),
-        else: module.generator(acc.state, step_fields(spec, pd, named))
+    {generated, written} =
+      if takes_no_fields?(module) do
+        {module.generator(acc.state), %{}}
+      else
+        written = step_fields(spec, pd, named)
+        {module.generator(acc.state, written), written}
+      end
 
     {fields, plain} =
       generated
       |> field_map!(module)
       |> apply_changes(spec.changes, acc.state, module)
       |> check_fields!(module)
+
+    fields = mark_computed(fields, plain, computed_fields(spec, written), spec)
 
     # A plain value is the field's value as it is: it draws nothing.
     {drawn, acc} =
@@ -537,6 +544,30 @@ defmodule PropertyDamage.Next.Generation do
       end
 
     StepSpec.field_keys!(values, module)
+  end
+
+  # What a `fields:` function returned. A `fields:` map is written once for
+  # every draw, so nothing in it depends on another draw.
+  defp computed_fields(%StepSpec{fields: fields}, written) when is_function(fields), do: written
+  defp computed_fields(%StepSpec{}, _written), do: %{}
+
+  # A `fields:` function reads PD's map, so a generator it returned may
+  # depend on other draws of the step, as one a from/2 function returns
+  # does. Where the generator map still holds that generator for its field,
+  # the generator is wrapped with its site as `dependent/2` wraps a from/2
+  # result. A from/2 is left to `draw_field/6`, which wraps what its function
+  # returns.
+  defp mark_computed(fields, _plain, computed, _spec) when map_size(computed) == 0, do: fields
+
+  defp mark_computed(fields, plain, computed, %StepSpec{command: module, id: id}) do
+    Map.new(fields, fn {field, value} ->
+      if field not in plain and not is_struct(value, From) and
+           Map.fetch(computed, field) == {:ok, value} do
+        {field, dependent(value, %{site: :fields, command: module, key: field, spec: id})}
+      else
+        {field, value}
+      end
+    end)
   end
 
   defp field_map!(%{} = fields, _module) when not is_struct(fields), do: fields

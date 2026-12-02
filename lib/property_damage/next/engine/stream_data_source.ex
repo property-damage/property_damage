@@ -58,8 +58,8 @@ defmodule PropertyDamage.Next.Engine.StreamDataSource do
 
   ## Dependent generators
 
-  A generator that a `from/2` function or a dependent assign returned is
-  drawn the same way, so its value is fitted part by part when the value it
+  A generator that a `from/2` function, a `fields:` function or a dependent
+  assign returned is drawn the same way, so its value is fitted part by part when the value it
   depends on changes. This engine exports `fits_dependent?/1` answering
   `true`, so generation neither warns nor raises about such a site and
   keeps no site (see `PropertyDamage.Next.Engine`).
