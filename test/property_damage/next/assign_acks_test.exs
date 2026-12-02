@@ -335,7 +335,7 @@ defmodule PropertyDamage.Next.AssignAcksTest do
       @impl true
       def simulate(command, state) do
         Process.put(:model_saw, [{:simulate, command, state} | Process.get(:model_saw, [])])
-        []
+        [%SecretAdapter.Event{note: command.note}]
       end
     end
 

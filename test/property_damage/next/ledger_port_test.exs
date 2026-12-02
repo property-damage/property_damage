@@ -9,12 +9,47 @@ defmodule PropertyDamage.Next.LedgerPortTest do
   use ExUnit.Case, async: false
 
   alias Corpus.Next.Ledger.{Deposit, Open, Withdraw}
+  alias Corpus.Next.Ledger.Events.Withdrawn
   alias PropertyDamage.Corpus.{Engine, Entry, FireLog, Loader}
   alias PropertyDamage.Next
   alias PropertyDamage.Next.{Failure, Step}
 
   @corpus "corpus/next"
   @max_steps 10
+
+  defmodule DoubleDebitSimulator do
+    @moduledoc false
+    # Predicts what the ledger with the seeded bug answers: a withdrawal of
+    # 12 or more debits twice its amount. The run stops at the first such
+    # withdrawal, so the balance the model expects is the ledger's until
+    # then.
+    @behaviour PropertyDamage.Model.Simulator
+
+    alias Corpus.Next.Ledger.Events.Withdrawn
+    alias Corpus.Next.Ledger.{Simulator, Withdraw}
+
+    @impl true
+    def simulate(%Withdraw{account_id: id, amount: amount}, state) do
+      debit = if amount >= 12, do: 2 * amount, else: amount
+      [%Withdrawn{account_id: id, amount: amount, balance: state.balance - debit}]
+    end
+
+    def simulate(command, state), do: Simulator.simulate(command, state)
+  end
+
+  defmodule DoubleDebitModel do
+    @moduledoc false
+    # The corpus ledger model with the simulator above: with the bug on, its
+    # events agree with the ledger's, so the balance check is what fails.
+    use PropertyDamage.Next.Model
+
+    alias Corpus.Next.Ledger.Model
+
+    def steps, do: Model.steps()
+    def command_sequence_projection, do: Model.command_sequence_projection()
+    def check_projections, do: Model.check_projections()
+    def simulator, do: PropertyDamage.Next.LedgerPortTest.DoubleDebitSimulator
+  end
 
   setup_all do
     {:ok, [%Entry{name: "ledger"} = entry]} = Loader.load(@corpus, ["ledger"])
@@ -23,13 +58,13 @@ defmodule PropertyDamage.Next.LedgerPortTest do
 
   # Runs the model against the ledger with `bug` and returns the run's
   # result with the number of times the bug fired.
-  defp run(entry, bug, seed, max_plans) do
+  defp run(entry, bug, seed, max_plans, model \\ nil) do
     {:ok, log} = FireLog.start_link()
 
     try do
       result =
         Next.run(
-          model: entry.model,
+          model: model || entry.model,
           adapter: entry.adapter,
           config: %{bug: bug, fire_log: log},
           seed: seed,
@@ -89,9 +124,28 @@ defmodule PropertyDamage.Next.LedgerPortTest do
   end
 
   test "with the bug on, a failing seed reports the drift, with the bug fired", %{entry: entry} do
-    assert {{:error, %Failure{reason: {:check, _name, message}} = failure}, fires} =
+    # The model predicts the reported balance, so the comparison of events
+    # reports the drift at the withdrawal before the balance check runs.
+    assert {{:error, %Failure{step: step} = failure}, fires} =
              run(entry, :double_debit_from_12, 1, 2)
 
+    assert {:events_differ, ^step, [%Withdrawn{} = predicted], [%Withdrawn{} = real]} =
+             failure.reason
+
+    assert fires > 0
+    assert %Withdraw{amount: amount} = Enum.find(failure.plan.steps, &(&1.key == step)).command
+    assert amount >= 12
+    assert real.amount == predicted.amount
+    assert real.balance == predicted.balance - amount
+    assert failure.plan_number in 1..2
+  end
+
+  test "control: with a simulator that predicts the bug, the events agree and the balance check reports the drift",
+       %{entry: entry} do
+    assert {{:error, %Failure{reason: {:check, name, message}} = failure}, fires} =
+             run(entry, :double_debit_from_12, 1, 2, DoubleDebitModel)
+
+    assert name == :balance_matches_ledger
     assert fires > 0
     assert message =~ "Reported balance differs from the ledger"
     assert failure.plan_number in 1..2

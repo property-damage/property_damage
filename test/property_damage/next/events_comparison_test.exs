@@ -1,12 +1,11 @@
 defmodule PropertyDamage.Next.EventsComparisonTest do
-  # With the run option on, PD compares the events predicted for each leaf
-  # with the events the adapter answered for it, after the leaf completes
-  # and before the checks run: the count, then the module at each position,
-  # then every field with ==. A field whose prediction holds a placeholder
-  # equals only the real value the placeholder stands for. A difference
-  # fails the run at the step, and the reason names the leaf's key, the
-  # predicted events and the real ones. With the option off, or left out,
-  # nothing is compared.
+  # PD compares the events predicted for each leaf with the events the
+  # adapter answered for it, after the leaf completes and before the checks
+  # run: the count, then the module at each position, then every field with
+  # ==. A field whose prediction holds a placeholder equals only the real
+  # value the placeholder stands for. A difference fails the run at the
+  # step, and the reason names the leaf's key, the predicted events and the
+  # real ones.
   #
   # Each row is one model of one step, run once against a system that
   # answers a scripted variation of the prediction.
@@ -15,8 +14,7 @@ defmodule PropertyDamage.Next.EventsComparisonTest do
   alias PropertyDamage.Next
   alias PropertyDamage.Next.{Failure, Placeholder}
 
-  # The option and the failure reason, as this file names them.
-  @option :compare_events
+  # The failure reason, as this file names it.
   @differ :events_differ
 
   defmodule Item do
@@ -230,39 +228,38 @@ defmodule PropertyDamage.Next.EventsComparisonTest do
     defp open_then_use(spec), do: spec
   end
 
-  # Each row: its name, the model's shape, the case, and what the run gives
-  # with the option on and with it off. `:differs` is a difference at the
-  # row's leaf.
+  # Each row: its name, the model's shape, the case, and what the run gives.
+  # `:differs` is a difference at the row's leaf.
   @rows [
-    {"equal events pass", :leaf, :equal, :passes, :passes},
-    {"one event more differs", :leaf, :one_more, :differs, :passes},
-    {"one event fewer differs", :leaf, :one_fewer, :differs, :passes},
-    {"no event predicted against one real event differs", :leaf, :none_against_one, :differs,
-     :passes},
-    {"one event predicted against none differs", :leaf, :one_against_none, :differs, :passes},
-    {"another module at a position differs", :leaf, :other_module, :differs, :passes},
-    {"one field with another value differs", :leaf, :field, :differs, :passes},
-    {"a field inside a list in an event differs", :leaf, :in_list, :differs, :passes},
-    {"a field inside a map in an event differs", :leaf, :in_map, :differs, :passes},
-    {"1 against 1.0 passes, as == says", :leaf, :integer_float, :passes, :passes},
+    {"equal events pass", :leaf, :equal, :passes},
+    {"one event more differs", :leaf, :one_more, :differs},
+    {"one event fewer differs", :leaf, :one_fewer, :differs},
+    {"no event predicted against one real event differs", :leaf, :none_against_one, :differs},
+    {"one event predicted against none differs", :leaf, :one_against_none, :differs},
+    {"another module at a position differs", :leaf, :other_module, :differs},
+    {"one field with another value differs", :leaf, :field, :differs},
+    {"a field inside a list in an event differs", :leaf, :in_list, :differs},
+    {"a field inside a map in an event differs", :leaf, :in_map, :differs},
+    {"1 against 1.0 passes, as == says", :leaf, :integer_float, :passes},
     {"a placeholder of an earlier leaf equals the value it stands for", :open_use, :same_id,
-     :passes, :passes},
+     :passes},
     {"a placeholder of an earlier leaf against another value differs", :open_use, :other_id,
-     :differs, :passes},
-    {"a placeholder minted by the leaf itself passes", :open, :self_minted, :passes, :passes},
+     :differs},
+    {"a placeholder minted by the leaf itself passes", :open, :self_minted, :passes},
     {"a placeholder that cannot be resolved differs without raising", :leaf, :unresolvable,
-     :differs, :passes},
-    {"a stamped mint marker equals the value sent for it", :send, :stamped, :passes, :passes},
-    {"an unstamped mint marker differs", :send, :unstamped, :differs, :passes},
+     :differs},
+    {"a stamped mint marker equals the value sent for it", :send, :stamped, :passes},
+    {"an unstamped mint marker differs", :send, :unstamped, :differs},
     {"a difference at a leaf whose check also fails is reported as the difference", :checked_leaf,
-     :field, :differs, {:check, :act_checked}},
+     :field, :differs},
+    {"a checked leaf with equal events still runs its check", :checked_leaf, :equal,
+     {:check, :act_checked}},
     {"an adapter error at a leaf is reported as the adapter error", :leaf, :adapter_error,
-     {:adapter_error, :act_refused}, {:adapter_error, :act_refused}},
-    {"a difference at a step without alternatives names the step's key", :step, :field, :differs,
-     :passes}
+     {:adapter_error, :act_refused}},
+    {"a difference at a step without alternatives names the step's key", :step, :field, :differs}
   ]
 
-  for {_name, shape, c, _on, _off} <- @rows do
+  for {_name, shape, c, _outcome} <- Enum.uniq_by(@rows, fn {_n, shape, c, _o} -> {shape, c} end) do
     defmodule Module.concat(
                 PropertyDamage.Next.EventsComparisonTest.Rows,
                 Macro.camelize("#{shape}_#{c}")
@@ -333,7 +330,7 @@ defmodule PropertyDamage.Next.EventsComparisonTest do
     do: assert({:error, %Failure{step: @step, reason: ^reason}} = result)
 
   describe "the comparison table" do
-    for {name, shape, c, on, off} <- @rows do
+    for {name, shape, c, outcome} <- @rows do
       test name do
         shape = unquote(shape)
         c = unquote(c)
@@ -341,11 +338,7 @@ defmodule PropertyDamage.Next.EventsComparisonTest do
         plan = Next.plan(model, 1, max_steps: 1)
         assert_prediction(shape, c, plan)
 
-        assert_outcome(run(model, [{@option, true}]), unquote(Macro.escape(on)), shape, c, plan)
-
-        omitted = run(model, [])
-        assert_outcome(omitted, unquote(Macro.escape(off)), shape, c, plan)
-        assert run(model, [{@option, false}]) == omitted
+        assert_outcome(run(model, []), unquote(Macro.escape(outcome)), shape, c, plan)
       end
     end
   end

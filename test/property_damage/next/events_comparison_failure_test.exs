@@ -1,6 +1,6 @@
 defmodule PropertyDamage.Next.EventsComparisonFailureTest do
   # What a difference between predicted and real events leaves behind: a
-  # journal that replays to the same failure when the option is given again,
+  # journal that replays to the same failure against the same service,
   # a failure text that lists each leaf of each expanded step and names the
   # leaf, the predicted and the real events, and a shrink that ends.
   use ExUnit.Case, async: true
@@ -11,8 +11,7 @@ defmodule PropertyDamage.Next.EventsComparisonFailureTest do
 
   @moduletag timeout: 300_000
 
-  # The option and the failure reason, as this file names them.
-  @option :compare_events
+  # The failure reason, as this file names it.
   @differ :events_differ
 
   @config %{fault: :repeated_capture}
@@ -27,7 +26,7 @@ defmodule PropertyDamage.Next.EventsComparisonFailureTest do
       max_plans: 200,
       shrink: false
     ]
-    |> Keyword.merge([{@option, true} | opts])
+    |> Keyword.merge(opts)
     |> Next.run()
   end
 
@@ -40,7 +39,7 @@ defmodule PropertyDamage.Next.EventsComparisonFailureTest do
     do: plan.steps |> Enum.flat_map(&leaves/1) |> Enum.find(&(&1.key == key))
 
   describe "replay" do
-    test "the journal of a difference replays with the option to the same step, tag and leaf" do
+    test "the journal of a difference replays to the same step, tag and leaf" do
       for seed <- 1..5 do
         assert {:error, %Failure{} = failure} = run(seed, [])
         assert {@differ, leaf_key, _predicted, _real} = failure.reason
@@ -48,11 +47,11 @@ defmodule PropertyDamage.Next.EventsComparisonFailureTest do
         for journal <- [failure.journal, Journal.to_binary(failure.journal)] do
           replay = [model: Model, adapter: Adapter, config: @config]
 
-          assert {:error, %Failure{} = again} = Next.replay(journal, [{@option, true} | replay])
+          assert {:error, %Failure{} = again} = Next.replay(journal, replay)
           assert again.step == failure.step
           assert {@differ, ^leaf_key, _predicted, _real} = again.reason
 
-          assert {:ok, %{plans: 1}} = Next.replay(journal, replay)
+          assert {:ok, %{plans: 1}} = Next.replay(journal, Keyword.put(replay, :config, %{}))
         end
       end
     end

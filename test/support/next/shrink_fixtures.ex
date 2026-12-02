@@ -6,7 +6,9 @@
 
 defmodule PropertyDamage.Next.Test.Shrink.Adapter do
   @moduledoc false
-  # A system with no behavior of its own: every command answers no events.
+  # A system with no behavior of its own: every command answers no events,
+  # except a stock `Put`, which answers the `Stocked` event the model predicts
+  # for it.
   #
   # Config keys: `:fails?` (a function of the command and the commands the
   # same execution ran before it; when it answers true the command fails
@@ -15,6 +17,8 @@ defmodule PropertyDamage.Next.Test.Shrink.Adapter do
   # `{:shrink_executed, instance, command}` for each command, `instance`
   # being a reference unique to the execution).
   @behaviour PropertyDamage.Next.Adapter
+
+  alias PropertyDamage.Next.Test.Shrink.Stock
 
   @impl true
   def setup(config, _runtime) do
@@ -35,8 +39,15 @@ defmodule PropertyDamage.Next.Test.Shrink.Adapter do
     earlier = Agent.get_and_update(context.history, &{Enum.reverse(&1), [command | &1]})
     notify(context.config, {:shrink_executed, context.instance, command})
     fails? = Map.get(context.config, :fails?, fn _command, _earlier -> false end)
-    if fails?.(command, earlier), do: {:error, :seeded_bug}, else: {:ok, []}
+    if fails?.(command, earlier), do: {:error, :seeded_bug}, else: {:ok, answer(command)}
   end
+
+  # The stock structs are defined further down this file, so they are built
+  # and matched by name.
+  defp answer(%{__struct__: Stock.Put, key: key, size: size}),
+    do: [struct!(Stock.Stocked, key: key, size: size)]
+
+  defp answer(_command), do: []
 
   defp notify(%{recorder: pid}, message) when is_pid(pid), do: send(pid, message)
   defp notify(_config, _message), do: :ok

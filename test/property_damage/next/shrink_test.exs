@@ -227,14 +227,35 @@ defmodule PropertyDamage.Next.ShrinkTest do
     end
 
     test "the final plan is the plan its journal builds, and it still fails the same way" do
+      # The fault leaves the reported balance where it was, so the refund's
+      # events differ from the prediction before the balance check runs.
       for seed <- [1, 2, 3, 5, 8] do
-        assert {:error, %Failure{} = failure} = scheme_run(seed)
+        assert {:error, %Failure{step: step} = failure} = scheme_run(seed)
 
         assert_exact_journal(Scheme.Model, failure)
-        assert {:check, :balance_matches, _message} = failure.reason
+
+        assert {:events_differ, ^step, [%Scheme.Events.Refunded{} = predicted],
+                [%Scheme.Events.Refunded{} = real]} = failure.reason
+
+        assert real.balance > predicted.balance
 
         assert_replays(failure,
           model: Scheme.Model,
+          adapter: Scheme.Adapter,
+          config: %{fault: :skip_credit}
+        )
+      end
+    end
+
+    test "control: with a simulator that predicts the fault, the final plan fails the balance check and replays" do
+      for seed <- [1, 2, 3, 5, 8] do
+        assert {:error, %Failure{} = failure} = scheme_run(seed, model: Scheme.SkipCreditModel)
+
+        assert_exact_journal(Scheme.SkipCreditModel, failure)
+        assert {:check, :balance_matches, _message} = failure.reason
+
+        assert_replays(failure,
+          model: Scheme.SkipCreditModel,
           adapter: Scheme.Adapter,
           config: %{fault: :skip_credit}
         )

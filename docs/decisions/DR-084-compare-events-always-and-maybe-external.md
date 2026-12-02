@@ -65,7 +65,9 @@ issues when it has one. A model of such a system needs a way to say that
    `external?/2`, `external_paths/1,2`, `contains_external?/1,2` and the
    `PropertyDamage.ExternalMarker` protocol recognize `maybe_external()` as
    `external()`. Today's engine resolves a real `nil` to `nil` for either
-   marker, as DR-067 decided.
+   marker, as DR-067 decided. Since `external?/1` answers true for both
+   markers, the public `External.maybe_external?/1` answers true for
+   `maybe_external()` alone; generation uses it to fill `Plan.nullable`.
 6. **A difference names who may be wrong.** `Failure.format/1` adds, after
    its first line for a difference of events, "Either the system under test
    or the simulator is wrong; PD cannot tell which." When the leaf was sent

@@ -21,8 +21,7 @@ defmodule PropertyDamage.Next.ShrinkStepAlternativesAcceptanceTest do
     model: CardPayments.Model,
     adapter: CardPayments.Adapter,
     config: %{fault: :repeated_capture},
-    max_steps: 12,
-    compare_events: true
+    max_steps: 12
   ]
 
   # A payment service that refuses a third express refund of one payment.
@@ -30,8 +29,7 @@ defmodule PropertyDamage.Next.ShrinkStepAlternativesAcceptanceTest do
     model: ExpressRefunds.Model,
     adapter: ExpressRefunds.Adapter,
     config: %{fault: :express_limit},
-    max_steps: 8,
-    compare_events: true
+    max_steps: 8
   ]
 
   defp run(fault, seed, opts \\ []) do
@@ -232,7 +230,7 @@ defmodule PropertyDamage.Next.ShrinkStepAlternativesAcceptanceTest do
             {"third express refund", @express_refund}
           ] do
         replay_opts =
-          Keyword.take(fault, [:model, :adapter, :config, :max_steps, :compare_events])
+          Keyword.take(fault, [:model, :adapter, :config, :max_steps])
 
         same =
           for {seed, failure} <- failures(fault),

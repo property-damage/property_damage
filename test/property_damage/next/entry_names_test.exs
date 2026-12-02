@@ -203,7 +203,6 @@ defmodule PropertyDamage.Next.EntryNamesTest do
           seed: 1,
           max_steps: 4,
           max_plans: 5,
-          compare_events: true,
           shrink: false
         )
       end)
