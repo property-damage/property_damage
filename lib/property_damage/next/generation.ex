@@ -49,10 +49,14 @@ defmodule PropertyDamage.Next.Generation do
   # alternatives, every leaf has `yields + 1` points, a step without leaves
   # being one leaf, and each lane-1 step in slot order draws two values per
   # point `n` of its leaves, numbered from 1 in run order:
-  # `{{1, slot}, :schedule, {n, 0}}`, the lane-2 slot `i` from 0 to
+  # `{{1, slot}, :schedule, {n, 0}}`, the lane-2 slot `i` up to
   # `lane_steps`, then `{{1, slot}, :schedule, {n, 1}}`, the offset among
   # the points of the lane-2 step in slot `i + 1`, 0 when that slot is
-  # empty or `i` is `lane_steps`. The entries hang on the step's key, so a
+  # empty or `i` is `lane_steps`. A yield point's position, and the first
+  # leaf's first point, draw from `{0, 0}`; the first point of each later
+  # leaf draws at or after the first point of the leaf before it: `i` from
+  # that point's slot, and the offset from that point's offset when `i` is
+  # the same slot, from 0 otherwise. The entries hang on the step's key, so a
   # pick lowered to `parent()` or a lift keeps them. Rebuilding such a
   # model's plan from a journal that holds an integer entry of a whole step
   # raises. Drawing the schedule last leaves every key of the prefix and of
@@ -203,22 +207,42 @@ defmodule PropertyDamage.Next.Generation do
       {acc, %{}}
     else
       Enum.reduce(lane_one, {acc, %{}}, fn step, {acc, schedule} ->
-        {positions, acc} =
-          Enum.map_reduce(1..points(step, yields), acc, fn n, acc ->
-            position(acc, {step.key, n}, lane_steps, lane_two)
-          end)
-
+        {positions, acc} = step_positions(acc, step, lane_steps, lane_two, yields)
         {acc, Map.put(schedule, step.key, positions)}
       end)
     end
   end
 
-  # An offset ranges over the points of the lane-2 step in slot `i + 1`, and
-  # is 0 for an empty slot or for `i = lane_steps`, after lane 2.
-  defp position(acc, {key, n}, lane_steps, lane_two) do
-    {i, acc} = draw(acc, {key, :schedule, {n, 0}}, Gen.integer(0..lane_steps))
+  # The positions of one lane-1 step's points. The first point of each leaf
+  # draws at or after the first point of the leaf before it, the step's
+  # first leaf from `{0, 0}`: a point positioned earlier than the points
+  # before it runs right after them anyway, so this keeps every reachable
+  # interleaving and makes one that splits the step more likely. A yield
+  # point draws from `{0, 0}`: it runs only when its leaf yields, and a
+  # range tied to its leaf would give the shrinker one more value whose
+  # range moves each time an earlier value falls.
+  defp step_positions(acc, step, lane_steps, lane_two, yields) do
+    {positions, {acc, _start}} =
+      Enum.map_reduce(1..points(step, yields), {acc, {0, 0}}, fn n, {acc, start} ->
+        leaf_start? = rem(n - 1, yields + 1) == 0
+        low = if leaf_start?, do: start, else: {0, 0}
+        {position, acc} = position(acc, {step.key, n}, lane_steps, lane_two, low)
+        {position, {acc, if(leaf_start?, do: position, else: start)}}
+      end)
+
+    {positions, acc}
+  end
+
+  # Draws a position at or after `{low_i, low_o}`: the slot `i` from
+  # `low_i`, then the offset from `low_o` when `i` is `low_i` and from 0
+  # otherwise. An offset ranges over the points of the lane-2 step in slot
+  # `i + 1`, and is 0 for an empty slot or for `i = lane_steps`, after
+  # lane 2.
+  defp position(acc, {key, n}, lane_steps, lane_two, {low_i, low_o}) do
+    {i, acc} = draw(acc, {key, :schedule, {n, 0}}, Gen.integer(low_i..lane_steps))
     offsets = if i < lane_steps, do: Map.get(lane_two, i + 1, 0), else: 0
-    {o, acc} = draw(acc, {key, :schedule, {n, 1}}, Gen.integer(0..max(offsets - 1, 0)))
+    low = if i == low_i, do: low_o, else: 0
+    {o, acc} = draw(acc, {key, :schedule, {n, 1}}, Gen.integer(low..max(offsets - 1, 0)))
     {{i, o}, acc}
   end
 

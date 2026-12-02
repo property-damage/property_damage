@@ -1,5 +1,5 @@
 %{
-  commit: %{dirty?: true, sha: "b9f755731155a891885400e6da27c245d40af7a7"},
+  commit: %{dirty?: true, sha: "283ab798600d05ca91067a9e63890a920c33e462"},
   engine: ["property_damage_next", "property_damage_next_source"],
   plan_cap: 200,
   results: [
@@ -5744,17 +5744,17 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 1,
-          shrink_runs: 29,
+          shrink_runs: 32,
           unexplained?: false
         },
         %{
           clean?: true,
           found?: true,
-          plans_until_found: 14,
+          plans_until_found: 16,
           reached_minimum?: true,
-          reached_minimum_at: %{16 => false, 32 => true, :default => true},
+          reached_minimum_at: %{16 => false, 32 => false, :default => true},
           seed: 2,
-          shrink_runs: 37,
+          shrink_runs: 60,
           unexplained?: false
         },
         %{
@@ -5764,7 +5764,7 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 3,
-          shrink_runs: 44,
+          shrink_runs: 40,
           unexplained?: false
         },
         %{
@@ -5780,41 +5780,41 @@
         %{
           clean?: true,
           found?: true,
-          plans_until_found: 30,
+          plans_until_found: 35,
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 5,
-          shrink_runs: 36,
+          shrink_runs: 35,
           unexplained?: false
         },
         %{
           clean?: true,
           found?: true,
-          plans_until_found: 17,
+          plans_until_found: 3,
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 6,
-          shrink_runs: 42,
+          shrink_runs: 39,
           unexplained?: false
         },
         %{
           clean?: true,
           found?: true,
-          plans_until_found: 18,
+          plans_until_found: 28,
           reached_minimum?: true,
-          reached_minimum_at: %{16 => false, 32 => true, :default => true},
+          reached_minimum_at: %{16 => false, 32 => false, :default => true},
           seed: 7,
-          shrink_runs: 45,
+          shrink_runs: 50,
           unexplained?: false
         },
         %{
           clean?: true,
           found?: true,
-          plans_until_found: 56,
+          plans_until_found: 41,
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 8,
-          shrink_runs: 37,
+          shrink_runs: 43,
           unexplained?: false
         },
         %{
@@ -5834,7 +5834,7 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 10,
-          shrink_runs: 32,
+          shrink_runs: 27,
           unexplained?: false
         },
         %{
@@ -5852,9 +5852,9 @@
           found?: true,
           plans_until_found: 15,
           reached_minimum?: true,
-          reached_minimum_at: %{16 => false, 32 => true, :default => true},
+          reached_minimum_at: %{16 => false, 32 => false, :default => true},
           seed: 12,
-          shrink_runs: 46,
+          shrink_runs: 62,
           unexplained?: false
         },
         %{
@@ -5872,19 +5872,19 @@
           found?: true,
           plans_until_found: 2,
           reached_minimum?: true,
-          reached_minimum_at: %{16 => false, 32 => false, :default => true},
+          reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 14,
-          shrink_runs: 47,
+          shrink_runs: 48,
           unexplained?: false
         },
         %{
           clean?: true,
           found?: true,
-          plans_until_found: 1,
+          plans_until_found: 41,
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 15,
-          shrink_runs: 43,
+          shrink_runs: 48,
           unexplained?: false
         },
         %{
@@ -5892,9 +5892,9 @@
           found?: true,
           plans_until_found: 18,
           reached_minimum?: true,
-          reached_minimum_at: %{16 => false, 32 => true, :default => true},
+          reached_minimum_at: %{16 => false, 32 => false, :default => true},
           seed: 16,
-          shrink_runs: 38,
+          shrink_runs: 59,
           unexplained?: false
         },
         %{
@@ -5904,7 +5904,7 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 17,
-          shrink_runs: 29,
+          shrink_runs: 34,
           unexplained?: false
         },
         %{
@@ -5914,7 +5914,7 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 18,
-          shrink_runs: 39,
+          shrink_runs: 40,
           unexplained?: false
         },
         %{
@@ -5934,7 +5934,7 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 20,
-          shrink_runs: 40,
+          shrink_runs: 48,
           unexplained?: false
         }
       ]
@@ -5950,17 +5950,17 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 1,
-          shrink_runs: 44,
+          shrink_runs: 33,
           unexplained?: false
         },
         %{
           clean?: true,
           found?: true,
-          plans_until_found: 64,
+          plans_until_found: 20,
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 2,
-          shrink_runs: 41,
+          shrink_runs: 38,
           unexplained?: false
         },
         %{
@@ -5976,20 +5976,10 @@
         %{
           clean?: true,
           found?: true,
-          plans_until_found: 20,
+          plans_until_found: 8,
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 4,
-          shrink_runs: 36,
-          unexplained?: false
-        },
-        %{
-          clean?: true,
-          found?: true,
-          plans_until_found: 1,
-          reached_minimum?: true,
-          reached_minimum_at: %{16 => false, 32 => true, :default => true},
-          seed: 5,
           shrink_runs: 34,
           unexplained?: false
         },
@@ -5999,8 +5989,18 @@
           plans_until_found: 1,
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
+          seed: 5,
+          shrink_runs: 35,
+          unexplained?: false
+        },
+        %{
+          clean?: true,
+          found?: true,
+          plans_until_found: 1,
+          reached_minimum?: true,
+          reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 6,
-          shrink_runs: 42,
+          shrink_runs: 32,
           unexplained?: false
         },
         %{
@@ -6020,7 +6020,7 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 8,
-          shrink_runs: 40,
+          shrink_runs: 36,
           unexplained?: false
         },
         %{
@@ -6040,7 +6040,7 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 10,
-          shrink_runs: 42,
+          shrink_runs: 33,
           unexplained?: false
         },
         %{
@@ -6050,7 +6050,7 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 11,
-          shrink_runs: 35,
+          shrink_runs: 36,
           unexplained?: false
         },
         %{
@@ -6060,7 +6060,7 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 12,
-          shrink_runs: 34,
+          shrink_runs: 43,
           unexplained?: false
         },
         %{
@@ -6100,17 +6100,17 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 16,
-          shrink_runs: 38,
+          shrink_runs: 34,
           unexplained?: false
         },
         %{
           clean?: true,
           found?: true,
-          plans_until_found: 8,
+          plans_until_found: 10,
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 17,
-          shrink_runs: 33,
+          shrink_runs: 32,
           unexplained?: false
         },
         %{
@@ -6120,7 +6120,7 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 18,
-          shrink_runs: 49,
+          shrink_runs: 42,
           unexplained?: false
         },
         %{
@@ -6130,7 +6130,7 @@
           reached_minimum?: true,
           reached_minimum_at: %{16 => false, 32 => true, :default => true},
           seed: 19,
-          shrink_runs: 34,
+          shrink_runs: 35,
           unexplained?: false
         },
         %{

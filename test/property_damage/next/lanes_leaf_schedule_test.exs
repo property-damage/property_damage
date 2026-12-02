@@ -31,7 +31,9 @@ defmodule PropertyDamage.Next.LanesLeafScheduleTest do
     do: journal.entries |> Map.keys() |> Enum.filter(&match?({_owner, :schedule, _point}, &1))
 
   # The schedule entries the journal must hold for `plan`, each with the
-  # range it is drawn from.
+  # range it is drawn from. A yield point, and the first point of a step's
+  # first leaf, draw from `{0, 0}`; the first point of each later leaf
+  # draws at or after the first point of the leaf before it.
   defp expected_entries(plan, journal) do
     %{steps: lane_steps, yields: yields} = journal.lanes
 
@@ -40,16 +42,27 @@ defmodule PropertyDamage.Next.LanesLeafScheduleTest do
         {slot, length(CardLanes.leaves(step)) * (yields + 1)}
       end)
 
-    for step <- CardLanes.lane(plan, 1),
-        {key, n} <- CardLanes.points(plan, step.key),
-        reduce: %{} do
+    for step <- CardLanes.lane(plan, 1), reduce: %{} do
       entries ->
-        {:integer, i, _range} = Map.fetch!(journal.entries, {key, :schedule, {n, 0}})
-        points = if i < lane_steps, do: Map.get(lane_two, i + 1, 0), else: 0
+        {entries, _start} =
+          for {key, n} <- CardLanes.points(plan, step.key), reduce: {entries, {0, 0}} do
+            {entries, start} ->
+              {:integer, i, _range} = Map.fetch!(journal.entries, {key, :schedule, {n, 0}})
+              {:integer, o, _range} = Map.fetch!(journal.entries, {key, :schedule, {n, 1}})
+              leaf_start? = rem(n - 1, yields + 1) == 0
+              {low_i, low_o} = if leaf_start?, do: start, else: {0, 0}
+              low = if i == low_i, do: low_o, else: 0
+              points = if i < lane_steps, do: Map.get(lane_two, i + 1, 0), else: 0
+
+              entries =
+                entries
+                |> Map.put({key, :schedule, {n, 0}}, low_i..lane_steps)
+                |> Map.put({key, :schedule, {n, 1}}, low..max(points - 1, 0))
+
+              {entries, if(leaf_start?, do: {i, o}, else: start)}
+          end
 
         entries
-        |> Map.put({key, :schedule, {n, 0}}, 0..lane_steps)
-        |> Map.put({key, :schedule, {n, 1}}, 0..max(points - 1, 0))
     end
   end
 
