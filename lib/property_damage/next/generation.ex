@@ -64,6 +64,13 @@ defmodule PropertyDamage.Next.Generation do
   # raises. Drawing the schedule last leaves every key of the prefix and of
   # the lanes drawn as it would be without one.
   #
+  # After the schedule, the lane leaves are predicted again in the order
+  # they complete when no leaf yields (`Schedule.order/4`, which shares its
+  # rule with execution), from the predicted state after the prefix. Those
+  # predictions, and their placeholders, replace the lane-alone ones under
+  # the same keys; nothing is drawn and no gate is asked again, so the
+  # commands and the entries sent stay as each lane drew them.
+  #
   # A generator that a from/2 function, a fields: function or an assigns:
   # function returns, when it is not a PD description, reaches the engine
   # wrapped with its site. For a fields: function, that holds where the
@@ -100,6 +107,7 @@ defmodule PropertyDamage.Next.Generation do
     Outcomes,
     Placeholder,
     Plan,
+    Schedule,
     Scope,
     Step,
     StepSpec
@@ -184,8 +192,28 @@ defmodule PropertyDamage.Next.Generation do
             schedule(acc, lane_steps, yields)
           end
 
+        acc = in_order(acc, forked, schedule, yields)
         {acc, schedule, %{count: 2, steps: lane_steps, yields: yields}}
     end
+  end
+
+  # Predicts the lane leaves again, in the order they complete when no leaf
+  # yields (`Schedule.order/4`, the rule execution runs the lanes by), from
+  # `start`, the predicted state after the prefix. Each prediction replaces
+  # the lane-alone one under the same key, its placeholders those of the
+  # new prediction. Nothing is drawn and no gate is asked again.
+  defp in_order(acc, start, schedule, yields) do
+    lane = fn n ->
+      acc.steps |> Enum.filter(&match?(%Step{key: {^n, _slot}}, &1)) |> Enum.reverse()
+    end
+
+    order = Schedule.order(lane.(1), lane.(2), schedule, yields)
+    keys = MapSet.new(order, & &1.leaf.key)
+    nullable = MapSet.reject(acc.nullable, &MapSet.member?(keys, &1.step))
+
+    Enum.reduce(order, %{acc | state: start, nullable: nullable}, fn %{leaf: leaf}, acc ->
+      predict(leaf.command, leaf.key, acc)
+    end)
   end
 
   # The kind of schedule depends on the model, never on the plan, so no

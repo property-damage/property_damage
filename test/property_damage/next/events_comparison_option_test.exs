@@ -1,10 +1,10 @@
 defmodule PropertyDamage.Next.EventsComparisonOptionTest do
   # The comparison of predicted and real events covers the leaves of the
-  # prefix of a plan with two lanes and no leaf of a lane step.
+  # prefix of a plan with two lanes and every leaf of a lane step.
   use ExUnit.Case, async: true
 
   alias PropertyDamage.Next
-  alias PropertyDamage.Next.{Failure, Report}
+  alias PropertyDamage.Next.Failure
 
   @moduletag timeout: 300_000
 
@@ -82,7 +82,7 @@ defmodule PropertyDamage.Next.EventsComparisonOptionTest do
   end
 
   describe "lanes" do
-    test "a difference at a leaf of a lane step is not compared" do
+    test "a difference at a leaf of a lane step fails at that leaf's step" do
       plan = Next.plan(LeavesModel, 1, [max_steps: 0] ++ @lanes)
       assert [_ | _] = plan.steps
 
@@ -91,11 +91,19 @@ defmodule PropertyDamage.Next.EventsComparisonOptionTest do
                &match?(%{key: {lane, _slot}, leaves: [_, _]} when lane in [1, 2], &1)
              )
 
-      assert {:ok, %Report{plans: 5}} = lane_run(LeavesModel, 0)
+      assert {:error, %Failure{step: {lane, _slot} = step, reason: reason}} =
+               lane_run(LeavesModel, 0)
+
+      assert lane in [1, 2]
+      assert {@differ, {^step, 0}, [%Pong{n: 1}], [%Pong{n: 2}]} = reason
     end
 
-    test "a difference at a lane step without alternatives is not compared" do
-      assert {:ok, %Report{plans: 5}} = lane_run(PlainModel, 0)
+    test "a difference at a lane step without alternatives fails at that step" do
+      assert {:error, %Failure{step: {lane, _slot} = step, reason: reason}} =
+               lane_run(PlainModel, 0)
+
+      assert lane in [1, 2]
+      assert reason == {@differ, step, [%Pong{n: 1}], [%Pong{n: 2}]}
     end
 
     test "the same difference in the prefix of a plan with two lanes fails at the prefix step" do

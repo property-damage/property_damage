@@ -1,9 +1,9 @@
 defmodule PropertyDamage.Next.UnresolvedValueTest do
   # A command that needs a value the system under test was predicted to
-  # mint, but left out of its answer, cannot be sent. Outside the lanes the
-  # leaf that should have minted the value is compared first, so the run
-  # fails there with a count difference. Inside a lane nothing is compared,
-  # so the later command is reached and the execution raises.
+  # mint, but left out of its answer, cannot be sent. The leaf that should
+  # have minted the value is compared first, outside the lanes and inside
+  # them, so the run fails there with a count difference before the later
+  # command is reached.
   #
   # A ticket service answers every issue with no event at all.
   use ExUnit.Case, async: true
@@ -105,23 +105,19 @@ defmodule PropertyDamage.Next.UnresolvedValueTest do
     |> Next.run()
   end
 
-  test "a missing value fails at the making leaf outside the lanes, and raises inside them" do
+  test "a missing value fails at the making leaf, outside the lanes and inside them" do
     # Outside the lanes: the issue that should have minted the ticket fails
     # with a count difference, before any redeem needs it.
     assert {:error, %Failure{step: {0, 1}} = failure} = run(1, max_steps: 4)
     assert {:events_differ, {0, 1}, [%Issued{ticket: %Placeholder{}}], []} = failure.reason
 
-    # Inside a lane: the redeem is reached, and its ticket cannot be made
-    # concrete.
+    # Inside a lane: a plan that redeems a ticket issued in its own lane
+    # fails at a lane issue, before the redeem is sent.
     seed = Enum.find(1..50, &redeems_in_lane?(Next.plan(Model, &1, @lanes)))
     assert seed, "no seed of 1..50 redeems a ticket issued in its own lane"
 
-    assert {:error, %Failure{step: {lane, _slot}, reason: {:raise, %ArgumentError{} = error}}} =
-             run(seed, @lanes)
-
+    assert {:error, %Failure{step: {lane, _slot} = step} = failure} = run(seed, @lanes)
     assert lane in [1, 2]
-
-    assert error.message =~
-             "a value the system under test was predicted to mint is missing from its answer"
+    assert {:events_differ, ^step, [%Issued{ticket: %Placeholder{}}], []} = failure.reason
   end
 end

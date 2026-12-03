@@ -218,11 +218,16 @@ defmodule PropertyDamage.Next.Test.Lanes.Simulator do
   @behaviour PropertyDamage.Model.Simulator
 
   alias PropertyDamage.Next.Test.Lanes.{Deposit, Withdraw}
-  alias PropertyDamage.Next.Test.Lanes.Events.{Deposited, Withdrew}
+  alias PropertyDamage.Next.Test.Lanes.Events.{Deposited, Refused, Withdrew}
 
   @impl true
   def simulate(%Deposit{id: id, amount: amount}, state),
     do: [%Deposited{id: id, amount: amount, balance: state.balance + amount}]
+
+  # The other lane's withdrawals can leave less than a lane's own state
+  # allowed, so a withdrawal of more than the balance is predicted refused.
+  def simulate(%Withdraw{id: id, amount: amount}, state) when amount > state.balance,
+    do: [%Refused{id: id, amount: amount}]
 
   def simulate(%Withdraw{id: id, amount: amount}, state),
     do: [%Withdrew{id: id, amount: amount, balance: state.balance - amount}]

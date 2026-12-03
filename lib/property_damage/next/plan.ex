@@ -46,8 +46,10 @@ defmodule PropertyDamage.Next.Plan do
   leaf of a step with leaves (see `PropertyDamage.Next.Step`), and the
   step's own key for a step without. Its keys are the leaf keys of the
   plan. Execution stores each leaf's real events under the same key and
-  compares them with these predicted events, except for the leaves of a
-  lane step, which are not compared yet (see `PropertyDamage.Next.run/1`).
+  compares them with these predicted events (see
+  `PropertyDamage.Next.run/1`). In a plan with two lanes, the lane leaves
+  are predicted in the order they complete when no leaf yields, from the
+  predicted state after the prefix, and those are the events held here.
 
   `nullable` holds the placeholders the system may answer `nil` for: those
   generation put where the simulator's event held

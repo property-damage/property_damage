@@ -27,8 +27,8 @@ defmodule PropertyDamage.Next.Failure do
   `PropertyDamage.external()` included. `predicted` holds the events as
   `PropertyDamage.Next.Plan` records them, placeholders and mint markers
   included, and `real` the events the adapter answered. For a step without
-  leaves, `leaf_key` is the step's key. Leaves inside lanes are not
-  compared yet.
+  leaves, `leaf_key` is the step's key. A leaf inside a lane is compared
+  with the events predicted in the order the lane leaves run.
 
   `sent_assigns` is the assigns map the adapter received for the failing
   leaf, placeholders and mint markers made concrete, when that leaf

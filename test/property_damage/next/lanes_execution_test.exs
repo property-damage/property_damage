@@ -60,15 +60,26 @@ defmodule PropertyDamage.Next.LanesExecutionTest do
     end
   end
 
+  defmodule JobSimulator do
+    @moduledoc false
+    # A job answers `Done` with its id; any other command answers nothing.
+    @behaviour PropertyDamage.Model.Simulator
+
+    alias PropertyDamage.Next.LanesExecutionTest.{Done, Job}
+
+    @impl true
+    def simulate(%Job{id: id}, _state), do: [%Done{id: id}]
+    def simulate(_command, _state), do: []
+  end
+
   defmodule JobModel do
     @moduledoc false
     use PropertyDamage.Next.Model
 
-    alias PropertyDamage.Next.LanesExecutionTest.{Job, Order, Rare}
-    alias PropertyDamage.Next.Test.Fixtures.NullSimulator
+    alias PropertyDamage.Next.LanesExecutionTest.{Job, JobSimulator, Order, Rare}
 
     def steps, do: StepSpec.normalize([{Job, weight: 10_000}, {Rare, weight: 1}])
-    def simulator, do: NullSimulator
+    def simulator, do: JobSimulator
     def command_sequence_projection, do: Order
     def check_projections, do: [Order]
   end

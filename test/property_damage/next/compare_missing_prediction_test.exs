@@ -28,7 +28,7 @@ defmodule PropertyDamage.Next.CompareMissingPredictionTest do
     assert :ok = run(plan(), [])
   end
 
-  test "control: a leaf of a lane is skipped before its prediction is looked up" do
+  test "a leaf of a lane without a prediction raises too, naming the leaf key" do
     plan = Next.plan(Model, 3, max_steps: 1, lanes: 2, lane_steps: 1, yields: 1)
 
     lane_key? = fn
@@ -39,6 +39,14 @@ defmodule PropertyDamage.Next.CompareMissingPredictionTest do
     assert Enum.any?(Map.keys(plan.predicted), lane_key?)
     trimmed = %{plan | predicted: Map.reject(plan.predicted, fn {key, _} -> lane_key?.(key) end)}
 
-    assert :ok = run(trimmed, [])
+    error = assert_raise RuntimeError, fn -> run(trimmed, []) end
+    assert Exception.message(error) =~ "no prediction"
+
+    assert Enum.any?(
+             Map.keys(plan.predicted),
+             &(lane_key?.(&1) and Exception.message(error) =~ inspect(&1))
+           )
+
+    assert :ok = run(plan, [])
   end
 end

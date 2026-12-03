@@ -148,7 +148,13 @@ defmodule PropertyDamage.Next do
   of an earlier step of its own lane, never one of the other lane. Every
   leaf of a lane step is a point of the schedule, a step without leaves
   being its one leaf, and so is each yield of a leaf; the kind of schedule
-  depends on the model (see `PropertyDamage.Next.Plan`). Rebuilding a plan
+  depends on the model (see `PropertyDamage.Next.Plan`). Once the schedule
+  is drawn, PD predicts the lane leaves again in the order they complete
+  when no leaf yields, starting from the predicted state after the prefix,
+  so a leaf's prediction reads the state the other lane's earlier leaves
+  left. This draws nothing and asks no `when:` again: the commands, the
+  entries sent and the schedule stay as each lane drew them, and only the
+  plan's `predicted` events of the lane leaves change. Rebuilding a plan
   of a model with alternatives from a two-lane journal that holds a
   schedule entry of a whole step, as PD wrote before each leaf had its own
   points, raises `ArgumentError`.
@@ -248,8 +254,7 @@ defmodule PropertyDamage.Next do
   `PropertyDamage.Next.Failure`). This finds a fault the model holds no
   check for, as long as the simulator predicts the events that show it;
   when the predicted and the real events differ, either the system or the
-  simulator is wrong. A leaf whose call fails is not compared, and leaves
-  inside lanes are not compared yet.
+  simulator is wrong. A leaf whose call fails is not compared.
 
   A simulator may list several outcomes for a command with `outcomes/1`.
   The plan predicts the outcome the leaf assumes, the first listed unless
@@ -278,11 +283,14 @@ defmodule PropertyDamage.Next do
   leaf and the point that resumes it; each leaf may yield at most
   `:yields` times. A leaf's events fold, and the checks run, when it
   completes, so leaves of the two lanes fold in the order they complete.
-  The checks see the real events only; a model meant for lanes states
-  bounds over the folded state rather than comparing a step with its
-  lane's prediction. The comparison covers the leaves of the prefix; the
-  leaves inside the lanes are not compared yet, since each lane is
-  predicted as if the other did not run.
+  The comparison covers every leaf, those inside the lanes included: a
+  lane leaf is compared with the events predicted for it in the order the
+  lane leaves complete when no leaf yields, from the predicted state after
+  the prefix (see `plan/3`). So the simulator must predict every command
+  of a lane in every state the other lane's leaves can leave: a simulator
+  that predicts a refund booked without looking at what the other lane
+  refunded fails a correct system. A leaf that yields while the other lane
+  runs inside it is compared with that same prediction.
 
   Returns `{:ok, report}` when every plan passed, or
   `{:error, %PropertyDamage.Next.Failure{}}` for the first plan that

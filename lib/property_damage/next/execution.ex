@@ -36,9 +36,10 @@ defmodule PropertyDamage.Next.Execution do
   # and the point that resumes it. Each leaf may yield at most `yields`
   # times. A schedule of whole steps, the one a model without alternatives
   # draws, holds one integer per point; it is read as the position it
-  # counts flat, so both kinds run here. A leaf's events fold, and the
-  # checks run with the leaf's command, when it completes, so leaves of two
-  # lanes fold in the order they complete.
+  # counts flat, so both kinds run here. The rule that picks the lane is
+  # the one of `PropertyDamage.Next.Schedule`, shared with generation. A
+  # leaf's events fold, and the checks run with the leaf's command, when it
+  # completes, so leaves of two lanes fold in the order they complete.
   #
   # A completed leaf's real events are first compared with the events the
   # simulator predicted for it: the count, then the module at each
@@ -48,10 +49,12 @@ defmodule PropertyDamage.Next.Execution do
   # resolve differs, and so does one that resolves to `nil` unless the
   # placeholder accepts a real `nil` (see `accepts_nil?/2`). A stamped mint
   # marker equals only the value sent for it; one without a stamp differs.
-  # A difference fails the leaf before its checks run. `compared/3` decides
-  # which leaves are compared: no leaf of a lane step is yet, since each
-  # lane was predicted as if the other did not run, so nothing inside the
-  # lanes is compared. A leaf whose call fails is not compared.
+  # A difference fails the leaf before its checks run. Every completed leaf
+  # is compared, a lane leaf with the prediction generation made in the
+  # order the lane leaves complete when no leaf yields; a leaf that yields
+  # while the other lane runs inside it is compared with that same
+  # prediction. The predictions come from the plan, so the comparison calls
+  # no simulator. A leaf whose call fails is not compared.
   #
   # A leaf whose simulator listed outcomes (`Plan.outcomes`) is predicted
   # with the outcome it assumed. When its real events differ from that
@@ -100,6 +103,7 @@ defmodule PropertyDamage.Next.Execution do
     Placeholder,
     Plan,
     Runtime,
+    Schedule,
     Step
   }
 
@@ -285,8 +289,13 @@ defmodule PropertyDamage.Next.Execution do
       %Plan{steps: steps, schedule: schedule, journal: journal} = run.plan
       {_prefix, lane_one, lane_two} = split(steps)
       yields = if journal.lanes, do: journal.lanes.yields, else: 0
-      ctx = %{positions: positions(schedule, yields), yields: yields}
-      lanes = %{1 => {lane_leaves(lane_one), nil}, 2 => {lane_leaves(lane_two), nil}}
+      ctx = Schedule.ctx(schedule, yields)
+
+      lanes = %{
+        1 => {Schedule.lane_leaves(lane_one), nil},
+        2 => {Schedule.lane_leaves(lane_two), nil}
+      }
+
       interleave(lanes, run, ctx)
     end
   end
@@ -298,7 +307,7 @@ defmodule PropertyDamage.Next.Execution do
 
   # The leaves of the prefix steps in run order, each with its step's key.
   defp prefix_leaves(steps),
-    do: for(%Step{key: key} = step <- steps, leaf <- leaves(step), do: {leaf, key})
+    do: for(%Step{key: key} = step <- steps, leaf <- Schedule.leaves(step), do: {leaf, key})
 
   # Prefix leaves run one after another, each driven to completion, and the
   # first that fails stops the execution. After a leaf that took another
@@ -314,65 +323,26 @@ defmodule PropertyDamage.Next.Execution do
     end
   end
 
-  # The commands a step sends: its leaves, or for a step without leaves
-  # its own command and assigns under its key.
-  defp leaves(%Step{leaves: nil, key: key, command: command, assigns: assigns}),
-    do: [%{key: key, command: command, assigns: assigns}]
-
-  defp leaves(%Step{leaves: leaves}), do: leaves
-
   defp drive({:open, open}, run), do: drive(continue(open, run), run)
   defp drive({:done, open, events}, run), do: complete(open, events, run)
   defp drive({:error, _key, _reason} = failed, _run), do: failed
 
-  # The leaves of a lane's steps in run order, each with its step's key and
-  # its index `k` among that step's leaves, from 0.
-  defp lane_leaves(steps) do
-    for %Step{key: key} = step <- steps,
-        {leaf, k} <- Enum.with_index(leaves(step)),
-        do: %{leaf: leaf, step: key, k: k}
-  end
-
-  # The schedule as positions `{i, o}`, one per point of each lane-1 step's
-  # leaves. A schedule of whole steps holds one integer per point instead,
-  # which names the same position counted flat: `v` is
-  # `{div(v, yields + 1), rem(v, yields + 1)}`, since such a step is one
-  # leaf of `yields + 1` points.
-  defp positions(schedule, yields) do
-    Map.new(schedule, fn {key, values} ->
-      {key, Enum.map(values, &position(&1, yields))}
-    end)
-  end
-
-  defp position({_i, _o} = position, _yields), do: position
-  defp position(value, yields), do: {div(value, yields + 1), rem(value, yields + 1)}
-
   # Each lane is `{leaves not yet started, open leaf or nil}`, an open leaf
-  # being `{leaf, open}`. Lane 1's next point runs once lane 2's next point
-  # sits at or after the position the schedule gives that lane-1 point.
+  # being `{leaf, open}`, a leaf as `Schedule.lane_leaves/1` gives it. Which
+  # lane's next point runs is the rule of `Schedule.runs_first?/3`, the one
+  # generation predicts the lane leaves in the order of.
   defp interleave(lanes, run, ctx) do
     case {next_point(lanes[1]), next_point(lanes[2])} do
       {nil, nil} -> {:ok, run}
       {nil, _point} -> turn(2, lanes, run, ctx)
       {_point, nil} -> turn(1, lanes, run, ctx)
-      {one, two} -> turn(if(runs_first?(one, two, ctx), do: 1, else: 2), lanes, run, ctx)
+      {one, two} -> turn(if(Schedule.runs_first?(one, two, ctx), do: 1, else: 2), lanes, run, ctx)
     end
   end
 
   defp next_point({_leaves, {leaf, %{point: point}}}), do: {leaf, point}
   defp next_point({[leaf | _rest], nil}), do: {leaf, 1}
   defp next_point({[], nil}), do: nil
-
-  # A lane-2 point's position is its step's slot, less one, and its offset
-  # among the points of that step's leaves.
-  defp runs_first?({leaf, point}, {%{step: {2, slot}} = other, other_point}, ctx) do
-    position = {slot - 1, offset(other, other_point, ctx)}
-    position >= ctx.positions |> Map.fetch!(leaf.step) |> Enum.at(offset(leaf, point, ctx))
-  end
-
-  # Where point `point` of a leaf sits among the points of its step's
-  # leaves, from 0: each leaf has `yields + 1` points.
-  defp offset(%{k: k}, point, ctx), do: k * (ctx.yields + 1) + point - 1
 
   # Runs a lane's next point: the first point of its next leaf, or the next
   # point of its open leaf. A leaf may yield at most `yields` times.
@@ -507,14 +477,11 @@ defmodule PropertyDamage.Next.Execution do
 
   # --- The comparison
 
-  # Whether leaf `key` of step `step` is compared with its prediction, and
-  # the reason a difference fails it with. Every leaf is compared except a
-  # leaf of a lane step, which is not compared yet, since each lane was
-  # predicted as if the other did not run. A plan holds a prediction for
-  # every leaf it sends, so a leaf without one breaks an invariant of the
-  # engine: it raises.
-  defp compared(_run, {lane, _slot}, _key) when lane in [1, 2], do: :skip
-
+  # The prediction leaf `key` is compared with, and the reason a difference
+  # fails it with. Every completed leaf is compared, a lane leaf with the
+  # prediction generation made in the order the lane leaves run. A plan
+  # holds a prediction for every leaf it sends, so a leaf without one
+  # breaks an invariant of the engine: it raises.
   defp compared(run, _step, key) do
     case Map.fetch(run.predicted, key) do
       {:ok, predicted} ->
@@ -532,9 +499,6 @@ defmodule PropertyDamage.Next.Execution do
   # match none.
   defp compare(run, step, key, real) do
     case compared(run, step, key) do
-      :skip ->
-        {:ok, run}
-
       {:compare, predicted, reason} ->
         listed = Map.get(run.plan.outcomes, key)
 
@@ -789,11 +753,14 @@ defmodule PropertyDamage.Next.Execution do
 
   defp concrete_list(tail, _position, _key, _path, _run), do: tail
 
-  # The raise below is reached only from a leaf that is not compared: a
-  # compared leaf whose events lack a placeholder's value already failed
-  # with a difference at the leaf that should have minted it. A lane leaf
-  # is not compared, so a later leaf of the lanes that names a value it
-  # did not return reaches this raise.
+  # A compared leaf whose events lack a placeholder's value that its own
+  # prediction holds fails with a difference before a later leaf needs the
+  # value. The raise below is reached when a lane leaf names a value that
+  # an earlier leaf of its lane mints only in the prediction its lane drew
+  # it from: that earlier leaf, predicted again in the order the lanes run,
+  # need not mint it (a refund the other lane's refund leaves too little
+  # for), so it passes its comparison without the value, and a correct
+  # system reaches this raise.
   defp resolve(%Placeholder{step: step, event_index: index, path: path} = placeholder, events) do
     case minted(placeholder, events) do
       {:ok, value} ->
