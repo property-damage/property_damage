@@ -49,7 +49,9 @@ defmodule PropertyDamage.Next.Plan do
   compares them with these predicted events (see
   `PropertyDamage.Next.run/1`). In a plan with two lanes, the lane leaves
   are predicted in the order they complete when no leaf yields, from the
-  predicted state after the prefix, and those are the events held here.
+  predicted state after the prefix, and those are the events held here. A
+  lane leaf that names a value its lane does not mint in that order is
+  skipped, and has no key here (see `PropertyDamage.Next.plan/3`).
 
   `nullable` holds the placeholders the system may answer `nil` for: those
   generation put where the simulator's event held

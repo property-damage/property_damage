@@ -40,6 +40,12 @@ defmodule PropertyDamage.Next.Report do
       it; it may be 0. A leaf whose real events matched no listed outcome
       counts nowhere. The plans the shrink executes are not counted. A model
       whose simulator lists no outcomes has `[]`
+    * `skipped` - one `%{command: module, count: n}` per command, sorted by
+      command: how many lane leaves of the search plans were skipped because
+      their command or assigns named a value their own lane did not mint
+      (see `PropertyDamage.Next.plan/3`). A skipped leaf is not sent and not
+      compared. The plans the shrink executes are not counted. A run without
+      such a leaf has `[]`
 
   The counts exist to catch an assign that no port acts on: a fault the model
   draws and the adapter silently ignores, such as a misspelled clause. See
@@ -56,7 +62,8 @@ defmodule PropertyDamage.Next.Report do
             layers: [],
             never_drawn: [],
             assigns: %{},
-            outcomes: []
+            outcomes: [],
+            skipped: []
 
   @type layer :: %{layer: String.t(), specs_changed: non_neg_integer()}
   @type never_drawn :: %{
@@ -78,6 +85,8 @@ defmodule PropertyDamage.Next.Report do
           count: non_neg_integer()
         }
 
+  @type skipped_row :: %{command: module(), count: pos_integer()}
+
   @type t :: %__MODULE__{
           plans: non_neg_integer(),
           withdrawn: [%{key: term(), command: module()}],
@@ -85,7 +94,8 @@ defmodule PropertyDamage.Next.Report do
           layers: [layer()],
           never_drawn: [never_drawn()],
           assigns: %{module() => [assign_row()]},
-          outcomes: [outcome_row()]
+          outcomes: [outcome_row()],
+          skipped: [skipped_row()]
         }
 
   @doc false
@@ -124,13 +134,13 @@ defmodule PropertyDamage.Next.Report do
   Renders `report` as text: the same lines for the same report.
 
   The text has one section per field, each with its header on a line of its
-  own: `Layers`, `Withdrawn`, `Kept`, `Never drawn`, `Assigns` and
-  `Outcomes`. A layer line reads `<layer>: specs changed: <n>`, an assign
+  own: `Layers`, `Withdrawn`, `Kept`, `Never drawn`, `Assigns`, `Outcomes`
+  and `Skipped lane commands`. A layer line reads `<layer>: specs changed: <n>`, an assign
   line `<command> <key>: set <n>, acknowledged <n>`, and a never-drawn line
   `<command> (spec <id>): never eligible` or `never chosen`. The outcomes
   section has a line `<command>` per command, then one indented line per
-  listed outcome, `outcome <index> [<event>, ...]: matched <n>`. An empty
-  section reads `none`.
+  listed outcome, `outcome <index> [<event>, ...]: matched <n>`. A skipped
+  line reads `<command>: skipped <n>`. An empty section reads `none`.
   """
   @spec format(t()) :: String.t()
   def format(%__MODULE__{} = report) do
@@ -141,7 +151,8 @@ defmodule PropertyDamage.Next.Report do
       section("Kept", Enum.map(report.kept, &kept_line/1)),
       section("Never drawn", Enum.map(report.never_drawn, &never_drawn_line/1)),
       assigns_section(report.assigns),
-      section("Outcomes", outcome_lines(report.outcomes))
+      section("Outcomes", outcome_lines(report.outcomes)),
+      section("Skipped lane commands", Enum.map(report.skipped, &skipped_line/1))
     ]
     |> Enum.map_join("\n\n", &Enum.join(&1, "\n"))
     |> Kernel.<>("\n")
@@ -193,6 +204,9 @@ defmodule PropertyDamage.Next.Report do
       [inspect(command) | Enum.map(command_rows, &("  " <> outcome_line(&1)))]
     end)
   end
+
+  defp skipped_line(%{command: command, count: count}),
+    do: "#{inspect(command)}: skipped #{count}"
 
   defp outcome_line(%{outcome: outcome, events: events, count: count}),
     do: "outcome #{outcome} [#{Enum.map_join(events, ", ", &inspect/1)}]: matched #{count}"

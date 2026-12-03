@@ -4,7 +4,11 @@ defmodule PropertyDamage.Next.Schedule do
   # the order of the lane leaves it gives when no leaf yields. Execution
   # interleaves the lanes point by point with `runs_first?/3`; generation
   # predicts the lane leaves in the order `order/4` gives. Both read the one
-  # rule here, so the leaves are predicted in the order they run.
+  # rule here, so the leaves are predicted in the order they run. A lane
+  # leaf that is skipped (`PropertyDamage.Next.Skip`) keeps its place in
+  # that order: execution moves past it at its first point without a call.
+  # When leaves overlap, execution judges them against the other orders
+  # they could have taken effect in, not against this one alone.
   #
   # A lane leaf is `%{leaf: leaf, step: step_key, k: k}`, `k` being its
   # index among its step's leaves, from 0. Each leaf has `yields + 1`
