@@ -35,6 +35,16 @@ defmodule PropertyDamage.Next.FailureRaiseMessageTest do
 
   defp first_line(failure), do: failure |> Failure.format() |> Text.lines() |> hd()
 
+  # A message that spans lines prints on one line: each line trimmed, empty
+  # lines dropped, the rest joined by a space.
+  defp one_line(message) do
+    message
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join(" ")
+  end
+
   describe "a raise inside the system under test" do
     test "fails the run, is shrunk, and keeps the exception struct as the reason" do
       failures =
@@ -70,7 +80,7 @@ defmodule PropertyDamage.Next.FailureRaiseMessageTest do
         Enum.count(rows, fn {exception, step, line} ->
           line ==
             "Failed at step #{inspect(step)} (Refund): raised #{inspect(exception.__struct__)}: " <>
-              Exception.message(exception)
+              one_line(Exception.message(exception))
         end)
 
       literal =

@@ -445,7 +445,7 @@ defmodule PropertyDamage.Next.Test.FailureNames.Text do
   def entries(block) do
     for line <- block do
       [_, lane, key, short, tail] =
-        Regex.run(~r/^  lane (\d) (.+?) (\w+)(.*)$/, line)
+        Regex.run(~r/^  lane (\d) (\{.*\}) (\w+)(.*)$/, line)
 
       {String.to_integer(lane), key, short, tail}
     end
