@@ -70,6 +70,10 @@ defmodule PropertyDamage.MixProject do
         "guides/differential_testing.md",
         "guides/dual_transport_testing.md",
         "guides/path_equivalence_testing.md",
+        "guides/next_getting_started.md",
+        "guides/next_failures_and_replay.md",
+        "guides/next_run_report.md",
+        "guides/next_exunit.md",
         "guides/expansions.md",
         "guides/integration_testing.md",
         "guides/reusable_components.md",
@@ -80,6 +84,13 @@ defmodule PropertyDamage.MixProject do
         "CHANGELOG.md"
       ],
       groups_for_extras: [
+        "New engine (unreleased)": [
+          "guides/next_getting_started.md",
+          "guides/next_failures_and_replay.md",
+          "guides/next_run_report.md",
+          "guides/next_exunit.md",
+          "guides/expansions.md"
+        ],
         Guides: ~r/guides\/.*/
       ],
       groups_for_modules: [

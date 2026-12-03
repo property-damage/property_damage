@@ -1,13 +1,24 @@
 defmodule PropertyDamage.Next do
   @moduledoc """
-  The new engine's entry points.
+  The new engine's entry points: build plans from a model, run them
+  against the system under test, and replay a failing plan from its
+  journal. The new engine is not released yet; today's engine is
+  `PropertyDamage.run/1`.
 
-  The test case of the new engine is a journal: one entry per draw, keyed
-  by where generation made it. `plan/3` builds a plan from a seed, or
-  rebuilds it from a journal, without executing anything. `run/1` builds
-  and executes plans until one fails or the plan budget is spent, and
-  `replay/2` rebuilds the plan of a saved journal, or of its saved binary,
-  and executes it once.
+      case PropertyDamage.Next.run(model: Wallet.Model, adapter: Wallet.Adapter, seed: 1) do
+        {:ok, report} -> IO.puts(PropertyDamage.Next.Report.format(report))
+        {:error, failure} -> IO.puts(PropertyDamage.Next.Failure.format(failure))
+      end
+
+  [Getting started with the new engine](next_getting_started.md) builds a
+  first model, runs it and reads its failure.
+
+  A journal records every draw of a plan, one entry per draw, keyed by
+  where generation made it, so a journal rebuilds its plan. `plan/3`
+  builds a plan from a seed, or rebuilds it from a journal, without
+  executing anything. `run/1` builds and executes plans until one fails
+  or the plan budget is spent, and `replay/2` rebuilds the plan of a
+  saved journal, or of its saved binary, and executes it once.
 
   ## The parts of a run
 
@@ -22,10 +33,11 @@ defmodule PropertyDamage.Next do
       of each drawn command from the predicted state, and the
       command-sequence projection (`PropertyDamage.Model.Projection`) folds
       those events into the state that the next draw reads;
-    * the adapter (`PropertyDamage.Next.Adapter`) sends each command to the
-      system under test and answers with the events it observed. PD folds
-      those real events into the same projections, and the `@check`
-      functions of the projections decide whether the run fails.
+    * the adapter (`PropertyDamage.Next.Adapter`) sends each command to
+      the system under test and answers with the events it observed.
+      PropertyDamage folds those real events into the same projections,
+      and the `@check` functions of the projections decide whether the run
+      fails.
 
   A spec may also carry alternatives: several ways to run one drawn step,
   such as the command as drawn, or a sequence of other commands. See
@@ -33,6 +45,10 @@ defmodule PropertyDamage.Next do
   alternatives, and `PropertyDamage.Next.Step` for the leaves that a step
   with alternatives sends. Every function a spec gives to `when:`,
   `fields:` or `shared:` receives one `PropertyDamage.Next.Scope`.
+
+  More guides: [Failures and replay](next_failures_and_replay.md),
+  [Run report](next_run_report.md), [Running in ExUnit](next_exunit.md)
+  and [Steps with alternatives](expansions.md).
   """
 
   require Logger
@@ -94,7 +110,11 @@ defmodule PropertyDamage.Next do
   ]
 
   @doc """
-  Lists several outcomes a correct system may lead to for one command.
+  Lists several outcomes a correct system may lead to for one command, so
+  that a simulator can predict a command whose result the system decides,
+  such as an authorization a bank may decline. It returns a struct that
+  only generation reads; a simulator returns it as the whole result of
+  `simulate/2`.
 
   A simulator's `simulate/2` returns the predicted events of a command as
   a list. When a correct system may answer one command in more than one
@@ -112,10 +132,10 @@ defmodule PropertyDamage.Next do
   state, the `predicted` of a later entry's `PropertyDamage.Next.Scope`,
   the `when:` gates and the later draws all follow the assumed outcome.
   When the real events of a leaf differ from the assumed outcome and match
-  another listed one, the first such in the listed order, PD records that
-  outcome in the journal under `{leaf_key, :outcome}`, its index counted
-  from 1, rebuilds the rest of the plan from that journal and goes on with
-  the next leaf; no leaf is sent twice (see `run/1`).
+  another listed one, the first such in the listed order, PropertyDamage
+  records that outcome in the journal under `{leaf_key, :outcome}`, its
+  index counted from 1, rebuilds the rest of the plan from that journal
+  and goes on with the next leaf; no leaf is sent twice (see `run/1`).
 
   A journal that records, for a leaf outside the lanes, an index outside
   the outcomes the simulator now lists for that leaf (a plain list being
@@ -134,12 +154,23 @@ defmodule PropertyDamage.Next do
   predictions, and for an `outcomes/1` value inside the returned list
   rather than returned as the whole result. The same rule holds for the
   leaves inside the lanes of a plan with two lanes (see `run/1`).
+  [Steps with alternatives](expansions.md#several-correct-answers-outcomes-1)
+  teaches listed outcomes.
   """
-  @spec outcomes([[struct()]]) :: PropertyDamage.Next.Outcomes.t()
+  @spec outcomes([[struct()]]) :: struct()
   def outcomes(listed), do: %PropertyDamage.Next.Outcomes{listed: listed}
 
   @doc """
-  Builds the plan of `model` from a seed, or rebuilds it from a journal.
+  Builds the plan of `model` from a seed, or rebuilds it from a journal,
+  without executing anything, so that a test can read what a seed or a
+  journal would send before anything runs.
+
+      plan = PropertyDamage.Next.plan(Wallet.Model, 1)
+      length(plan.steps)
+      #=> 20
+
+      journal = PropertyDamage.Next.Journal.from_binary(binary, model: Wallet.Model)
+      plan = PropertyDamage.Next.plan(Wallet.Model, journal)
 
   From a seed, every draw is fresh and the plan's journal records each one.
   From a journal, generation runs again against its entries: a stored value
@@ -154,32 +185,36 @@ defmodule PropertyDamage.Next do
 
   A plan may have two lanes. After the `:max_steps` slots of the prefix,
   lane 1 and lane 2 hold `:lane_steps` slots each, and their steps
-  interleave on a schedule that PD draws into the journal and simulates in
-  one process (see `PropertyDamage.Next.Plan` for `schedule`, and
-  `PropertyDamage.Next.Adapter` for the places a step lets the other lane
-  in). Each lane is generated from the predicted state after the prefix,
-  and folds only its own steps: a `when:` in a lane holds when that lane
-  runs alone after the prefix, so a step can name a value of the prefix or
-  of an earlier step of its own lane, never one of the other lane. Every
-  leaf of a lane step is a point of the schedule, a step without leaves
-  being its one leaf, and so is each yield of a leaf; the kind of schedule
-  depends on the model (see `PropertyDamage.Next.Plan`). Once the schedule
-  is drawn, PD predicts the lane leaves again in the order they complete
-  when no leaf yields, starting from the predicted state after the prefix,
-  so a leaf's prediction reads the state the other lane's earlier leaves
-  left. This draws nothing and asks no `when:` again: the commands, the
-  entries sent and the schedule stay as each lane drew them, and only the
-  plan's `predicted` events of the lane leaves change. A lane leaf whose
-  command or assigns name a value (a placeholder of an `external()` field)
-  that the earlier leaf of its lane that mints it does not mint in that
-  order is skipped: it has no predicted events, and a later leaf that
-  names a value of a skipped leaf is skipped too. A refund id, say, that a
-  lane drew while predicting its refund booked, where the other lane's
-  refund, run first, leaves too little and the refund is predicted
-  refused. Rebuilding a plan
-  of a model with alternatives from a two-lane journal that holds a
-  schedule entry of a whole step, as PD wrote before each leaf had its own
-  points, raises `ArgumentError`.
+  interleave on a schedule that PropertyDamage draws into the journal and
+  simulates in one process (see `PropertyDamage.Next.Plan` for
+  `schedule`, and `PropertyDamage.Next.Adapter` for the places a step
+  lets the other lane in). Each lane is generated from the predicted
+  state after the prefix, and folds only its own steps: a `when:` in a
+  lane holds when that lane runs alone after the prefix, so a step can
+  name a value of the prefix or of an earlier step of its own lane, never
+  one of the other lane. Every leaf of a lane step is a point of the
+  schedule, a step without leaves being its one leaf, and so is each
+  yield of a leaf; the kind of schedule depends on the model (see
+  `PropertyDamage.Next.Plan`). Once the schedule is drawn, PropertyDamage
+  predicts the lane leaves again in the order they complete when no leaf
+  yields, starting from the predicted state after the prefix, so a leaf's
+  prediction reads the state the other lane's earlier leaves left. This
+  draws nothing and asks no `when:` again: the commands, the entries sent
+  and the schedule stay as each lane drew them, and only the plan's
+  `predicted` events of the lane leaves change.
+
+  A lane leaf whose command or assigns name a value (a placeholder of an
+  `external()` field) that the earlier leaf of its lane that creates it does
+  not create in that order is skipped: it has no predicted events, and a later
+  leaf that names a value of a skipped leaf is skipped too. For example, a
+  lane may draw a refund id for a later leaf while it predicts its own refund
+  booked. If the other lane's refund runs first and leaves too little, this
+  lane's refund is predicted refused and creates no id, so the later leaf that
+  names the id is skipped. Rebuilding a plan of a model with alternatives from
+  a two-lane journal that holds a schedule entry of a whole step, as
+  PropertyDamage wrote before each leaf had its own points, raises
+  `ArgumentError`. [Steps with alternatives](expansions.md#two-lanes) teaches
+  the two lanes.
 
   Options:
 
@@ -192,9 +227,10 @@ defmodule PropertyDamage.Next do
       integer (default 3 with `lanes: 2`)
     * `:yields` - the most times one leaf of a lane step may yield, a
       non-negative integer (default 1 with `lanes: 2`); a step without
-      alternatives is one leaf, so for it the bound is per step. PD draws a
-      schedule position for each point a lane-1 leaf may have, so the bound
-      lets the whole schedule be drawn before anything runs
+      alternatives is one leaf, so for it the bound is per step.
+      PropertyDamage draws a schedule position for each point a lane-1 leaf
+      may have, so the bound lets the whole schedule be drawn before anything
+      runs
 
     * `:engine` - the module that draws each value (default
       `PropertyDamage.Next.Engine.Native`)
@@ -230,17 +266,31 @@ defmodule PropertyDamage.Next do
 
   @doc """
   Builds plans of `model` and executes each against the adapter, until a
-  plan fails or `:max_plans` plans have passed.
+  plan fails or `:max_plans` plans have passed, so that a test finds a
+  plan on which the system and the model disagree, shrunk to a small one.
+
+      case PropertyDamage.Next.run(model: Wallet.Model, adapter: Wallet.Adapter, seed: 1) do
+        {:ok, report} ->
+          IO.puts(PropertyDamage.Next.Report.format(report))
+
+        {:error, failure} ->
+          File.write!("withdraw.journal", PropertyDamage.Next.Journal.to_binary(failure.journal))
+          IO.puts(PropertyDamage.Next.Failure.format(failure))
+      end
+
+  [Getting started with the new engine](next_getting_started.md#8-run-it)
+  runs a first model, and [Running in ExUnit](next_exunit.md) calls this
+  function from a test.
 
   Plan 1 is built from `:seed`; every later plan from a seed derived from
   `:seed` and the plan's number alone, so the same options build the same
   plans. Each plan gets its own execution: the adapter's `setup/2`, one
   `execute/3` per leaf, then `teardown/1` if the adapter defines it. A leaf
-  is a command PD sends: a step whose spec has alternatives (see
+  is a command PropertyDamage sends: a step whose spec has alternatives (see
   `PropertyDamage.Next.StepSpec`) sends each of its leaves in order, with
   the leaf's command and merged assigns (see `PropertyDamage.Next.Step`),
   and a step without alternatives sends its own command and assigns. A
-  value the system minted for an earlier leaf, of the same step or of an
+  value the system created for an earlier leaf, of the same step or of an
   earlier one, reaches a later leaf as the real value. After each leaf the
   model's check projections and its command-sequence projection fold the
   events the adapter returned, and their checks run with the leaf's
@@ -262,41 +312,41 @@ defmodule PropertyDamage.Next do
   moment pollers settle, and it runs one target, so no teardown check runs
   after a failure.
 
-  PD always compares each leaf's real events with the events the model's
-  simulator predicted for it, after the leaf completes and before the
-  checks run: the count, the module at each position, then every field
-  with `==`, recursively through structs, maps, lists and tuples. A field
-  whose prediction holds a placeholder (a value marked
-  `PropertyDamage.external()` or `PropertyDamage.maybe_external()`) equals
-  only the real value that placeholder stands for, so a system that answers
-  with a value minted for another command differs. A real `nil` for a field
-  marked `external()` differs too, at the leaf that should have minted it;
-  a real `nil` for a field marked `maybe_external()` passes, and a later
-  command that picks the value is sent `nil`. A stamped mint marker equals
-  only the value PD sent for it. A difference fails the run at the leaf's
-  step with `{:events_differ, leaf_key, predicted, real}` (see
-  `PropertyDamage.Next.Failure`). This finds a fault the model holds no
-  check for, as long as the simulator predicts the events that show it;
-  when the predicted and the real events differ, either the system or the
-  simulator is wrong. A leaf whose call fails is not compared.
+  PropertyDamage always compares each leaf's real events with the events the
+  model's simulator predicted for it, after the leaf completes and before the
+  checks run: the count, the module at each position, then every field with
+  `==`, recursively through structs, maps, lists and tuples. A field whose
+  prediction holds a placeholder (a value marked `PropertyDamage.external()`
+  or `PropertyDamage.maybe_external()`) equals only the real value that
+  placeholder stands for, so a system that answers with a value created for
+  another command differs. A real `nil` for a field marked `external()`
+  differs too, at the leaf that should have created it; a real `nil` for a
+  field marked `maybe_external()` passes, and a later command that picks the
+  value is sent `nil`. A stamped mint marker equals only the value
+  PropertyDamage sent for it. A difference fails the run at the leaf's step
+  with `{:events_differ, leaf_key, predicted, real}` (see
+  `PropertyDamage.Next.Failure`). This finds a fault the model holds no check
+  for, as long as the simulator predicts the events that show it; when the
+  predicted and the real events differ, either the system or the simulator is
+  wrong. A leaf whose call fails is not compared.
 
-  A simulator may list several outcomes for a command with `outcomes/1`.
-  The plan predicts the outcome the leaf assumes, the first listed unless
-  the journal records another. When the real events differ from it and
-  match another listed outcome, the first such in the listed order, PD
+  A simulator may list several outcomes for a command with `outcomes/1`. The
+  plan predicts the outcome the leaf assumes, the first listed unless the
+  journal records another. When the real events differ from it and match
+  another listed outcome, the first such in the listed order, PropertyDamage
   records that outcome in the plan's journal under `{leaf_key, :outcome}`,
-  rebuilds the plan from that journal, as `plan/3` would, and goes on with
-  the rebuilt plan's next leaf: the leaves already sent stay as they were,
-  no leaf is sent twice, and the steps after the leaf follow the outcome
-  taken (a `when:` evaluated again, a stored pick no longer offered
-  withdrawing its slot). The rebuilt plan is the same plan as run: it
-  counts once against `:max_plans` and has the same `:max_steps` slots.
-  When the real events match no listed outcome, the leaf fails with
-  `{:events_differ, leaf_key, predicted, real}`, `predicted` being the
-  outcome PD assumed. A leaf whose call fails takes no other outcome. The
-  same holds inside the lanes: the rebuilt plan keeps the schedule as run
-  and, in both lanes, the leaves already sent, so a replay of the journal
-  as run runs the same order.
+  rebuilds the plan from that journal, as `plan/3` would, and goes on with the
+  rebuilt plan's next leaf: the leaves already sent stay as they were, no leaf
+  is sent twice, and the steps after the leaf follow the outcome taken (a
+  `when:` evaluated again, a stored pick no longer offered withdrawing its
+  slot). The rebuilt plan is the same plan as run: it counts once against
+  `:max_plans` and has the same `:max_steps` slots. When the real events match
+  no listed outcome, the leaf fails with
+  `{:events_differ, leaf_key, predicted, real}`, `predicted` being the outcome
+  PropertyDamage assumed. A leaf whose call fails takes no other outcome. The
+  same holds inside the lanes: the rebuilt plan keeps the schedule as run and,
+  in both lanes, the leaves already sent, so a replay of the journal as run
+  runs the same order.
 
   With `lanes: 2`, the prefix steps run first, each to completion, and
   then the two lanes' steps run interleaved as the plan's schedule says,
@@ -313,44 +363,44 @@ defmodule PropertyDamage.Next do
   that predicts a refund booked without looking at what the other lane
   refunded fails a correct system.
 
-  Two lane leaves overlap when one started before the other finished: a
-  leaf yields and the other lane runs inside it. PD then considers every
-  sequential order of the lane leaves that keeps each lane's own order and
-  the real order of the leaves that did not overlap. After each lane leaf
-  completes, PD drops the orders whose predictions do not explain the real
-  events so far, by the comparison above, an order explaining a leaf whose
-  simulator listed outcomes when one of them matches; later leaves are
-  predicted once per order still standing, each from that order's state.
-  A leaf of the other lane that is still open when a leaf completes may
-  have taken effect first, so the orders place it there too, and its real
-  events are checked when it completes. The run fails at the leaf where no
-  order is left, with `{:events_differ, leaf_key, predicted, real}`:
-  `predicted` comes from the first order PD tried at the leaf, which
-  explains every other lane leaf that had completed, and
-  `PropertyDamage.Next.Failure.format/1` says how many orders PD tried at
-  the leaf and which one the prediction comes from. A plan without overlap has one order, the
-  one `plan/3` predicted, and calls no simulator while it runs.
+  Two lane leaves overlap when one started before the other finished: a leaf
+  yields and the other lane runs inside it. PropertyDamage then considers
+  every sequential order of the lane leaves that keeps each lane's own order
+  and the real order of the leaves that did not overlap. After each lane leaf
+  completes, PropertyDamage drops the orders whose predictions do not explain
+  the real events so far, by the comparison above, an order explaining a leaf
+  whose simulator listed outcomes when one of them matches; later leaves are
+  predicted once per order still standing, each from that order's state. A
+  leaf of the other lane that is still open when a leaf completes may have
+  taken effect first, so the orders place it there too, and its real events
+  are checked when it completes. The run fails at the leaf where no order is
+  left, with `{:events_differ, leaf_key, predicted, real}`: `predicted` comes
+  from the first order PropertyDamage tried at the leaf, which explains every
+  other lane leaf that had completed, and
+  `PropertyDamage.Next.Failure.format/1` says how many orders PropertyDamage
+  tried at the leaf and which one the prediction comes from. A plan without
+  overlap has one order, the one `plan/3` predicted, and calls no simulator
+  while it runs.
 
-  A lane leaf that names a value its lane did not mint is skipped, as
+  A lane leaf that names a value its lane did not create is skipped, as
   `plan/3` describes: it is not sent, not compared and predicts nothing,
   and the run report counts it. After an overlap, when more than one order
-  may stand, it is sent if the real events of the leaf that mints the
+  may stand, it is sent if the real events of the leaf that creates the
   value hold it, and skipped otherwise.
 
   Returns `{:ok, report}` when every plan passed, or
-  `{:error, %PropertyDamage.Next.Failure{}}` for the first plan that
-  failed, shrunk unless `shrink: false`; its journal replays the final
-  plan with `replay/2`. The failure's plan and journal are the plan as run
-  and its journal, with the outcomes its leaves took recorded, both with
-  and without a shrink. Both carry a `PropertyDamage.Next.Report`: for a
-  failure, in its `report` field. The report holds the plan count, the
-  withdrawn slots, the `kept` sites where PD's engine drew a dependent
-  StreamData generator it cannot fit (see `PropertyDamage.Next.Engine`; a
-  warning names each site once per run), the specs each layer changed, the
-  specs the search never drew, per target, how many leaves set each
-  assign and how often the adapter acknowledged it, per listed
-  outcome how many compared leaves matched it, and per command how many
-  lane leaves were skipped.
+  `{:error, %PropertyDamage.Next.Failure{}}` for the first plan that failed,
+  shrunk unless `shrink: false`; its journal replays the final plan with
+  `replay/2`. The failure's plan and journal are the plan as run and its
+  journal, with the outcomes its leaves took recorded, both with and without a
+  shrink. Both carry a `PropertyDamage.Next.Report`: for a failure, in its
+  `report` field. The report holds the plan count, the withdrawn slots, the
+  `kept` sites where PropertyDamage's engine drew a dependent StreamData
+  generator it cannot fit (see `PropertyDamage.Next.Engine`; a warning names
+  each site once per run), the specs each layer changed, the specs the search
+  never drew, per target, how many leaves set each assign and how often the
+  adapter acknowledged it, per listed outcome how many compared leaves matched
+  it, and per command how many lane leaves were skipped.
   `PropertyDamage.Next.Report.format/1` renders it as text.
 
   A run whose plans all passed still fails in two cases, each a
@@ -365,37 +415,36 @@ defmodule PropertyDamage.Next do
     * `never_drawn: :fail` is given and the search never drew some spec.
       The reason is `{:never_drawn, rows}`
 
-  The shrink edits the failing plan's journal as run and rebuilds each candidate
-  plan from the edited journal by generation, so every candidate is a plan
-  the model can build; each is executed. It removes steps in blocks,
+  The shrink edits the failing plan's journal as run and rebuilds each
+  candidate plan from the edited journal by generation, so every candidate is
+  a plan the model can build; each is executed. It removes steps in blocks,
   lowers values (an integer to its lower bound first, then by bisection; a
   member toward the first of its list; a StreamData value down its shrink
-  tree), and lets generation withdraw a step whose pick is no longer
-  offered. The pick of an alternative is a member, so it lowers toward the
-  first alternative offered. The leaves of a step go with it: no edit
-  removes one leaf alone, and a step goes together with the later steps
-  that hold a value it or one of its leaves minted. When no other edit is
-  kept, the shrink lifts a child: it replaces the step, or an entry below
-  it, by one of the entries of the alternative it picked, moving that
-  entry's draws one level up, and tries the result only when the rebuilt
-  plan counts fewer steps, leaves and entries above leaves. In a plan with
-  two lanes of a model with alternatives, before the lift, the shrink may
-  also remove a lane-1 step and give its latest schedule position to the
-  first point of the next lane-1 step, so that step runs where it ran; a
-  lift leaves the schedule entries as they are. A candidate
-  is kept when it fails the same way: the same failed check, the same
-  adapter error (its tag, for a tagged tuple), the same exception module,
-  or for a difference of events the same kind of difference (the count of
-  events, the module of an event, or its fields), at the same step or an
-  earlier one; a difference at another leaf of the same step is at the
-  same step. A failure at `:startup` or at `:teardown` is kept only by a
+  tree), and lets generation withdraw a step whose pick is no longer offered.
+  The pick of an alternative is a member, so it lowers toward the first
+  alternative offered. The leaves of a step go with it: no edit removes one
+  leaf alone, and a step goes together with the later steps that hold a value
+  it or one of its leaves created. When no other edit is kept, the shrink
+  lifts a child: it replaces the step, or an entry below it, by one of the
+  entries of the alternative it picked, moving that entry's draws one level
+  up, and tries the result only when the rebuilt plan counts fewer steps,
+  leaves and entries above leaves. In a plan with two lanes of a model with
+  alternatives, before the lift, the shrink may also remove a lane-1 step and
+  give its latest schedule position to the first point of the next lane-1
+  step, so that step runs where it ran; a lift leaves the schedule entries as
+  they are. A candidate is kept when it fails the same way: the same failed
+  check, the same adapter error (its tag, for a tagged tuple), the same
+  exception module, or for a difference of events the same kind of difference
+  (the count of events, the module of an event, or its fields), at the same
+  step or an earlier one; a difference at another leaf of the same step is at
+  the same step. A failure at `:startup` or at `:teardown` is kept only by a
   candidate that fails at the same place: a step failure and a teardown
   failure never replace each other, and a startup failure shrinks to the
   smallest plan generation allows, since no step affects it. The shrink's
-  executions compare events, and take other listed outcomes, as the run does; a candidate that fails is held as its plan as
-  run, so the recorded outcomes stay in every later candidate.
-  The same run gives the same final plan and the same number of shrink
-  runs.
+  executions compare events, and take other listed outcomes, as the run does;
+  a candidate that fails is held as its plan as run, so the recorded outcomes
+  stay in every later candidate. The same run gives the same final plan and
+  the same number of shrink runs.
 
   Options:
 
@@ -797,7 +846,20 @@ defmodule PropertyDamage.Next do
   end
 
   @doc """
-  Rebuilds the plan of `journal` and executes it once.
+  Rebuilds the plan of `journal` and executes it once, so that a saved
+  failure can be run again, for example after a fix or as a regression
+  test.
+
+      binary = File.read!("withdraw.journal")
+
+      case PropertyDamage.Next.replay(binary, model: Wallet.Model, adapter: Wallet.Adapter) do
+        {:ok, %{plans: 1}} -> IO.puts("the saved plan passes")
+        {:error, failure} -> IO.puts(PropertyDamage.Next.Failure.format(failure))
+      end
+
+  [Failures and replay](next_failures_and_replay.md#replay-it) replays a
+  saved journal, and [Running in ExUnit](next_exunit.md#3-keep-a-failure-as-a-regression-test)
+  keeps one as a test.
 
   `journal` is a `%PropertyDamage.Next.Journal{}` or a binary saved by
   `PropertyDamage.Next.Journal.to_binary/1`. A binary is loaded with
@@ -828,16 +890,16 @@ defmodule PropertyDamage.Next do
     * `:max_steps`, `:lanes`, `:lane_steps` and `:yields`
 
   `replay/2` takes no `:seed`, `:max_plans`, `:shrink`, `:max_shrink_runs`,
-  `:max_shrink_time` or `:never_drawn`: it builds one plan and neither
-  shrinks nor searches, and any of them raises `ArgumentError`. The journal records the number of
-  slots, so `:max_steps` is not needed; if given, it must equal the
-  journal's number of slots, or `ArgumentError` is raised. The journal also
-  records its lanes, so `:lanes`, `:lane_steps` and `:yields` are not
+  `:max_shrink_time` or `:never_drawn`: it builds one plan and neither shrinks
+  nor searches, and any of them raises `ArgumentError`. The journal records
+  the number of slots, so `:max_steps` is not needed; if given, it must equal
+  the journal's number of slots, or `ArgumentError` is raised. The journal
+  also records its lanes, so `:lanes`, `:lane_steps` and `:yields` are not
   needed either; each one given must equal what the journal recorded, or
   `ArgumentError` is raised. The replay runs the journal's schedule, so a
   deterministic adapter replays a two-lane plan in the same interleaving. A
-  two-lane journal of a model with alternatives that holds a schedule entry
-  of a whole step raises `ArgumentError`, as for `plan/3`.
+  two-lane journal of a model with alternatives that holds a schedule entry of
+  a whole step raises `ArgumentError`, as for `plan/3`.
 
   The replay compares each leaf's events with the prediction as `run/1`
   does, overlapping lane leaves judged against every order they could

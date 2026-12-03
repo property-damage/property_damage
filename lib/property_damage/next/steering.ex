@@ -1,14 +1,24 @@
 defmodule PropertyDamage.Next.Steering do
   @moduledoc """
   Reaches a node of a StreamData generator's shrink tree from a seed and a
-  path, through the public `StreamData.check_all/3` alone.
+  path, through the public `StreamData.check_all/3` alone. A journal can
+  therefore store a StreamData value as a short path, and a rebuild or a
+  shrink can reach that value, or a smaller one, again.
+
+      generator = StreamData.list_of(StreamData.integer(1..9))
+
+      Steering.walk(generator, 7, [])
+      #=> {[5, 1, 8, 9, 1, 5, 4, 3], []}
+
+      Steering.walk(generator, 7, [0])
+      #=> {[1, 8, 9, 1, 5, 4, 3], [0]}
 
   A StreamData generator drawn from one seed at one size gives one value,
-  the root of a tree whose children are smaller values. A path is a list of
-  child indices from the root: `[]` is the root, `[2]` its third child,
-  `[2, 0]` that child's first child. PD's own engine stores a StreamData
-  value as its path, so a rebuilt plan reaches the same value, and a
-  shrinker reaches a smaller one by extending the path.
+  the root of a tree whose children are smaller values. A path is a list
+  of child indices from the root: `[]` is the root, `[2]` its third
+  child, `[2, 0]` that child's first child. PropertyDamage's own engine
+  stores a StreamData value as its path, so a rebuilt plan reaches the
+  same value, and a shrinker reaches a smaller one by extending the path.
 
   `check_all/3` shrinks a failing value by offering its children in order
   to the property; it descends into the first child that fails and never
@@ -19,11 +29,12 @@ defmodule PropertyDamage.Next.Steering do
   passed.
 
   StreamData does not document this order, so a StreamData release could
-  change it. A test that calls `check_all/3` directly pins the order of the
-  StreamData version PD locks, and fails first if a release changes it.
+  change it. A test that calls `check_all/3` directly pins the order of
+  the StreamData version PropertyDamage locks, and fails first if a
+  release changes it.
 
-  Seeds are integers, such as the key seed `PropertyDamage.Next.Journal.key_seed/2`
-  returns. Every draw is at the fixed size `size/0`, so a value depends on
+  Seeds are integers, such as the key seed
+  `PropertyDamage.Next.Journal.key_seed/2` returns. Every draw is at the fixed size `size/0`, so a value depends on
   the generator, the seed and the path alone.
 
   A path that names a child a node does not have is cut at its longest
@@ -40,22 +51,34 @@ defmodule PropertyDamage.Next.Steering do
   @size 30
 
   # check_all/3 stops after this many offered children. Set far above any
-  # tree PD walks, so a walk ends because the path or the tree ends.
+  # tree PropertyDamage walks, so a walk ends because the path or the tree
+  # ends.
   @max_shrinking_steps 1_000_000_000
 
   @typedoc "Child indices from the root, each counted from 0."
   @type path :: [non_neg_integer()]
 
-  @doc "The size every draw is made at."
+  @doc """
+  Returns the size every draw is made at. The size is fixed, so that a
+  value depends on the generator, the seed and the path alone.
+
+      Steering.size()
+      #=> 30
+  """
   @spec size() :: pos_integer()
   def size, do: @size
 
   @doc """
-  The value at `path` in the shrink tree of `stream_data` drawn from `seed`,
-  and the path that reached it.
+  Returns the value at `path` in the shrink tree of `stream_data` drawn
+  from `seed`, and the path that reached it, so that an engine can rebuild
+  a stored StreamData value from its path.
+
+      Steering.walk(StreamData.list_of(StreamData.integer(1..9)), 7, [0, 99])
+      #=> {[1, 8, 9, 1, 5, 4, 3], [0]}
 
   The reached path is `path` when every index exists, and otherwise the
-  longest prefix of `path` that exists on this tree.
+  longest prefix of `path` that exists on this tree. In the example the
+  first child has no child at index 99, so the walk stops at `[0]`.
   """
   @spec walk(StreamData.t(term()), integer(), path()) :: {term(), path()}
   def walk(stream_data, seed, path) when is_integer(seed) and is_list(path) do
@@ -79,8 +102,13 @@ defmodule PropertyDamage.Next.Steering do
   end
 
   @doc """
-  The number of children of the node at `path` in the shrink tree of
-  `stream_data` drawn from `seed`.
+  Returns the number of children of the node at `path` in the shrink tree
+  of `stream_data` drawn from `seed`, so that a caller can tell how many
+  smaller values a node offers, and so which child indices a path may
+  name there.
+
+      Steering.child_count(StreamData.list_of(StreamData.integer(1..9)), 7, [])
+      #=> 21
 
   A path that runs past a node's last child, or names a child that does not
   exist, is cut at its longest valid prefix, and the children of the node

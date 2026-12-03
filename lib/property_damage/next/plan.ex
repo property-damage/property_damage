@@ -1,6 +1,23 @@
 defmodule PropertyDamage.Next.Plan do
   @moduledoc """
-  A plan built by generation, not yet executed.
+  A plan built by generation, not yet executed: the steps the new engine
+  will send and the events it predicts for each. `PropertyDamage.Next.plan/3`
+  returns one, so a test can read what a seed or a journal would send
+  before anything runs.
+
+      plan = PropertyDamage.Next.plan(Wallet.Model, journal)
+
+      for step <- plan.steps do
+        IO.puts("\#{inspect(step.key)} \#{inspect(step.command)}")
+        IO.puts("  predicts \#{inspect(plan.predicted[step.key])}")
+      end
+
+  For a journal of two steps this prints:
+
+      {0, 9} %Wallet.TopUp{amount: 10}
+        predicts [%Wallet.ToppedUp{amount: 10, balance: 10}]
+      {0, 10} %Wallet.Withdraw{amount: 10}
+        predicts [%Wallet.Withdrawn{amount: 10, balance: 0}]
 
   `steps` are the drawn steps in slot order, `journal` the draws they were
   built from, and `withdrawn` the slots whose stored pick is no longer
@@ -31,11 +48,11 @@ defmodule PropertyDamage.Next.Plan do
   `(s - 1) * (yields + 1) + (j - 1)`. Such an integer `v` names the same
   place as the pair `{div(v, yields + 1), rem(v, yields + 1)}`.
 
-  `kept` lists the sites where a `from/2` function, a `fields:` function or
-  a dependent assign returned a StreamData generator that PD's engine drew
-  without being able to fit it, each as `%{site: :field | :fields | :assign,
-  command: module, key: atom, spec: id | nil}`, in the order first drawn (see
-  `PropertyDamage.Next.Engine`).
+  `kept` lists the sites where a `from/2` function, a `fields:` function
+  or a dependent assign returned a StreamData generator that
+  PropertyDamage's engine drew without being able to fit it, each as
+  `%{site: :field | :fields | :assign, command: module, key: atom, spec:
+  id | nil}`, in the order first drawn (see `PropertyDamage.Next.Engine`).
 
   `eligible` lists the ids of the specs whose `when:` held at some slot the
   build evaluated, in id order. With the ids of `steps` it tells a spec
@@ -50,7 +67,7 @@ defmodule PropertyDamage.Next.Plan do
   `PropertyDamage.Next.run/1`). In a plan with two lanes, the lane leaves
   are predicted in the order they complete when no leaf yields, from the
   predicted state after the prefix, and those are the events held here. A
-  lane leaf that names a value its lane does not mint in that order is
+  lane leaf that names a value its lane does not create in that order is
   skipped, and has no key here (see `PropertyDamage.Next.plan/3`).
 
   `outcomes` maps the key of each leaf whose simulator returned
@@ -60,6 +77,9 @@ defmodule PropertyDamage.Next.Plan do
   assumes: the one the journal records under `{leaf_key, :outcome}`, the
   first listed when it records none. A leaf whose simulator returned a
   plain list has no key here.
+
+  [Failures and replay](next_failures_and_replay.md#load-it-and-build-its-plan-without-running-it)
+  builds a plan from a saved journal.
   """
 
   alias PropertyDamage.Next.{Engine.Dependent, Journal, Step}

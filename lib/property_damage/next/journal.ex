@@ -1,38 +1,53 @@
 defmodule PropertyDamage.Next.Journal do
   @moduledoc """
-  The test case: every draw of a plan, keyed by where generation made it.
+  The record of every draw of a plan, keyed by where generation made it.
+  A journal rebuilds its plan, so a failure's journal can be saved, loaded
+  in another VM and replayed to the same failure.
+
+      binary = PropertyDamage.Next.Journal.to_binary(failure.journal)
+      File.write!("withdraw.journal", binary)
+
+      # Later, in another mix run or mix test:
+      journal =
+        "withdraw.journal"
+        |> File.read!()
+        |> PropertyDamage.Next.Journal.from_binary(model: Wallet.Model)
+
+      PropertyDamage.Next.replay(journal, model: Wallet.Model, adapter: Wallet.Adapter)
 
   A journal holds the seed the plan was built from, the number of slots
   the plan had, one entry per key, and a fingerprint of the model's spec
-  list. PD rebuilds the plan by running
-  generation again against the entries: a key with an entry that still fits
-  gives back its value, and a key with no entry draws afresh from the seed.
+  list. PropertyDamage rebuilds the plan by running generation again
+  against the entries: a key with an entry that still fits gives back its
+  value, and a key with no entry draws afresh from the seed.
+  [Failures and replay](next_failures_and_replay.md#7-the-journal) saves,
+  loads and replays a journal step by step.
 
   The fingerprint covers each spec's command module, position and weight,
-  and the keys of its assigns. For a
-  spec with alternatives it also covers each alternative, recursively: its
-  weight, whether it has a `when:` and a `shared:`, and its entries, with
-  each entry's command module, name (`as:`), whether it has a `when:`,
-  whether it is a `parent()` entry, and the keys of its fields and assigns where those are maps. A
-  spec that sets `fields:`, or an assigns function, adds that to its
-  description. It does not cover functions or values, so an edit inside a
-  `when:` function, a `fields:` function or an assigns function, or a new
-  value in a `fields:` map, goes unnoticed, and so do the keys an assigns
-  function returns. A `recurse/1` function returns its first level when
-  the model loads, and the fingerprint covers that level; the levels it
-  returns during generation are not covered, so a change that shows only
-  below the first level goes unnoticed. A journal
-  whose fingerprint does not match the model is refused with
-  `PropertyDamage.Next.ModelChangedError`: PD never guesses which spec a
-  stored pick meant.
+  and the keys of its assigns. For a spec with alternatives it also
+  covers each alternative, recursively: its weight, whether it has a
+  `when:` and a `shared:`, and its entries, with each entry's command
+  module, name (`as:`), whether it has a `when:`, whether it is a
+  `parent()` entry, and the keys of its fields and assigns where those are
+  maps. A spec that sets `fields:`, or an assigns function, adds that to
+  its description. It does not cover functions or values, so an edit
+  inside a `when:` function, a `fields:` function or an assigns function,
+  or a new value in a `fields:` map, goes unnoticed, and so do the keys an
+  assigns function returns. A `recurse/1` function returns its first
+  level when the model loads, and the fingerprint covers that level; the
+  levels it returns during generation are not covered, so a change that
+  shows only below the first level goes unnoticed. A journal whose
+  fingerprint does not match the model is refused with
+  `PropertyDamage.Next.ModelChangedError`: PropertyDamage never guesses
+  which spec a stored pick meant.
 
   `to_binary/1` and `from_binary/2` save and load a journal. The binary
   carries a format version, and loading refuses any other version. It
   holds the four fields above, the lanes of a plan with two lanes, and
-  nothing about where it was recorded: no PD version, no model version, no
-  module digest. A replay on a model whose
-  spec list changed is refused through the fingerprint; a changed generator
-  is not detected, and the engine fits or redraws the values stored for it.
+  nothing about where it was recorded: no PropertyDamage version, no
+  model version, no module digest. A replay on a model whose spec list
+  changed is refused through the fingerprint; a changed generator is not
+  detected, and the engine fits or redraws the values stored for it.
 
   Format version 4 records a StreamData value with its path in the
   generator's shrink tree, `{:stream_data, value, path}`, may hold an
@@ -44,8 +59,8 @@ defmodule PropertyDamage.Next.Journal do
   the leaf's simulator listed with `PropertyDamage.Next.outcomes/1` that
   the system took, when it was not the first. No entry means the first.
   Generation assumes the recorded outcome, so a journal saved from a run
-  rebuilds the plan as it ran. Versions 1, 2 and 3 are refused. A member entry may
-  hold a mint marker that the model read back from its predicted state,
+  rebuilds the plan as it ran. Versions 1, 2 and 3 are refused. A member
+  entry may hold a mint marker that the model read back from its predicted state,
   with the stamp generation gave it.
 
   `lanes` is `nil` for a plan whose steps run one after another, and
@@ -61,8 +76,8 @@ defmodule PropertyDamage.Next.Journal do
   from 1 across its leaves in run order, the lane-2 slot under
   `{{1, slot}, :schedule, {n, 0}}` and the offset under
   `{{1, slot}, :schedule, {n, 1}}`. Both forms load in format version 4.
-  The first form is the one PD wrote for every two-lane journal before
-  each leaf had its own points; rebuilding a plan of a model with
+  The first form is the one PropertyDamage wrote for every two-lane
+  journal before each leaf had its own points; rebuilding a plan of a model with
   alternatives from a journal that holds it raises `ArgumentError`, since
   its positions name whole steps.
 
@@ -79,14 +94,14 @@ defmodule PropertyDamage.Next.Journal do
   and has no entry.
 
   A journal can be loaded in a VM other than the one that saved it, such as
-  a later `mix test` or `mix run`. The binary names atoms: PD's own module
-  and field names, and the model's command modules, event modules and field
-  names. Loading never creates an atom, so a binary from elsewhere cannot
-  fill the atom table, and every atom the journal names must already exist.
-  `from_binary/2` loads PD's own modules first, and with the `:model`
-  option it also loads the model and the modules it names, which creates
-  the model's atoms. Pass `:model` whenever the journal comes from another
-  VM.
+  a later `mix test` or `mix run`. The binary names atoms:
+  PropertyDamage's own module and field names, and the model's command
+  modules, event modules and field names. Loading never creates an atom,
+  so a binary from elsewhere cannot fill the atom table, and every atom
+  the journal names must already exist. `from_binary/2` loads
+  PropertyDamage's own modules first, and with the `:model` option it
+  also loads the model and the modules it names, which creates the
+  model's atoms. Pass `:model` whenever the journal comes from another VM.
   """
 
   alias PropertyDamage.Mint
@@ -129,7 +144,13 @@ defmodule PropertyDamage.Next.Journal do
     :outcome
   ]
 
-  @doc "Saves `journal` as a binary that `from_binary/2` loads."
+  @doc """
+  Saves `journal` as a binary that `from_binary/2` loads, so that a
+  failing plan can be kept in a file and replayed later. Equal journals
+  give equal bytes in every VM.
+
+      File.write!("withdraw.journal", PropertyDamage.Next.Journal.to_binary(failure.journal))
+  """
   @spec to_binary(t()) :: binary()
   def to_binary(%__MODULE__{} = journal) do
     content = Map.take(journal, [:seed, :max_steps, :entries, :fingerprint])
@@ -143,11 +164,18 @@ defmodule PropertyDamage.Next.Journal do
   end
 
   @doc """
-  Loads a journal saved by `to_binary/1`.
+  Loads a journal saved by `to_binary/1`, so that `PropertyDamage.Next.plan/3`
+  or `PropertyDamage.Next.replay/2` can rebuild its plan.
+
+      journal =
+        "withdraw.journal"
+        |> File.read!()
+        |> PropertyDamage.Next.Journal.from_binary(model: Wallet.Model)
 
   Loading creates no atom, so every atom the journal names must exist in
-  this VM. PD's own modules are loaded first, so a journal that names only
-  PD's atoms and atoms this VM already knows always loads. Options:
+  this VM. PropertyDamage's own modules are loaded first, so a journal
+  that names only PropertyDamage's atoms and atoms this VM already knows
+  always loads. Options:
 
     * `:model` - the model the journal was recorded on. Before decoding,
       the model module, each spec's command module, the simulator, the
@@ -169,13 +197,26 @@ defmodule PropertyDamage.Next.Journal do
   end
 
   @doc """
-  The seed of one key: a function of the journal's seed and the key alone,
-  so an entry under one key never changes what another key draws.
+  Returns the seed of one key: a function of the journal's seed and the
+  key alone, so an entry under one key never changes what another key
+  draws. An engine draws each key from this seed.
+
+      PropertyDamage.Next.Journal.key_seed(42, {{0, 1}, :command, :amount})
+      #=> a non-negative integer, the same in every VM
   """
   @spec key_seed(integer(), term()) :: non_neg_integer()
   def key_seed(seed, key), do: :erlang.phash2({seed, key}, 4_294_967_296)
 
-  @doc "The fingerprint of a spec list whose ids are set."
+  @doc """
+  Returns the fingerprint of a spec list whose ids are set, so that a
+  rebuild can refuse a journal recorded on another spec list. See the
+  module documentation for what the fingerprint covers.
+
+      Wallet.Model
+      |> PropertyDamage.Next.Model.specs!()
+      |> PropertyDamage.Next.Journal.fingerprint()
+      #=> a lowercase hex SHA-256 string, 64 characters long
+  """
   @spec fingerprint([StepSpec.t()]) :: binary()
   def fingerprint(specs) when is_list(specs) do
     specs
@@ -236,7 +277,7 @@ defmodule PropertyDamage.Next.Journal do
   defp values_shape(%{} = map), do: {:map, map |> Map.keys() |> Enum.sort()}
   defp values_shape(fun) when is_function(fun), do: :function
 
-  # Modules load on first use, so in a fresh VM even PD's own atoms may not
+  # Modules load on first use, so in a fresh VM even PropertyDamage's own atoms may not
   # exist yet. Loading the modules whose terms entries hold creates the atoms
   # of those terms. The atoms of entry keys and tags are named here instead,
   # since the modules that write them call this one: this module's literals
@@ -329,7 +370,7 @@ defmodule PropertyDamage.Next.Journal do
   defp journal!({@format, version, _content}) do
     raise ArgumentError,
           "the journal was saved in format version #{inspect(version)}; " <>
-            "this version of PD loads version #{@version} only"
+            "this version of PropertyDamage loads version #{@version} only"
   end
 
   defp journal!(_other), do: not_a_journal!()

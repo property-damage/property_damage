@@ -1,7 +1,10 @@
 defmodule PropertyDamage.Next.Scope do
   @moduledoc """
-  The one argument PD passes to every function a model gives to `when:`,
-  `fields:` or `shared:`.
+  The one argument PropertyDamage passes to every function a model gives
+  to `when:`, `fields:` or `shared:`, so that one function works at a
+  step, at an alternative and at an entry alike.
+
+      {Withdraw, when: fn %{state: state} -> state.expected > 0 end}
 
   The same function may sit at a step, at an alternative or at an entry of
   a sequence, so each place receives the same struct. A model reads it by

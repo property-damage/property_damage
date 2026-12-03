@@ -75,13 +75,13 @@ defmodule PropertyDamage.Next.Generation do
   # lane-alone ones under the same keys; nothing is drawn and no gate is
   # asked again, so the commands and the entries sent stay as each lane
   # drew them. A lane leaf whose command or assigns name a value that its
-  # lane's minting leaf does not mint in that order is skipped
+  # lane's creating leaf does not create in that order is skipped
   # (`Skip.skipped?/2`, which execution decides with too): it has no
   # prediction and leaves the state as it is, and a leaf that names a
   # value of a skipped leaf is skipped the same way.
   #
   # A generator that a from/2 function, a fields: function or an assigns:
-  # function returns, when it is not a PD description, reaches the engine
+  # function returns, when it is not a PropertyDamage description, reaches the engine
   # wrapped with its site. For a fields: function, that holds where the
   # command's generator map still holds the generator for its field.
   # Unless the engine says it fits such a value, the site goes on the plan's
@@ -217,7 +217,7 @@ defmodule PropertyDamage.Next.Generation do
   # `start`, the predicted state after the prefix. Each prediction replaces
   # the lane-alone one under the same key, its placeholders and listed
   # outcomes those of the new prediction. A leaf that names a value its
-  # lane does not mint in this order is skipped (`Skip.skipped?/2`, the
+  # lane does not create in this order is skipped (`Skip.skipped?/2`, the
   # function execution decides with): it predicts nothing and leaves the
   # state as it is. Nothing is drawn and no gate is asked again. The
   # `{leaf, :outcome}` entries stay those the lane-alone prediction wrote:
@@ -293,8 +293,8 @@ defmodule PropertyDamage.Next.Generation do
     if old do
       raise ArgumentError,
             "the journal holds #{inspect(old)}, a schedule entry of a whole lane step; " <>
-              "PD now schedules each leaf of a model whose steps have alternatives, so it " <>
-              "cannot rebuild this journal. Build the plan again from its seed"
+              "PropertyDamage now schedules each leaf of a model whose steps have alternatives, " <>
+              "so it cannot rebuild this journal. Build the plan again from its seed"
     end
   end
 
@@ -965,8 +965,9 @@ defmodule PropertyDamage.Next.Generation do
     dependent(value, %{site: :field, command: module, key: field, spec: nil})
   end
 
-  # A PD description or a mint as it is; any other generator wrapped with
-  # its site, so the engine knows it depends on another value of the step.
+  # A PropertyDamage description or a mint marker as it is; any other
+  # generator wrapped with its site, so the engine knows it depends on
+  # another value of the step.
   defp dependent(%Gen{kind: kind} = description, _site) when kind != :delegated,
     do: description
 
@@ -1062,7 +1063,7 @@ defmodule PropertyDamage.Next.Generation do
 
   defp put_entry(acc, key, entry), do: %{acc | entries: Map.put(acc.entries, key, entry)}
 
-  # --- Values the system under test mints
+  # --- Values the system under test creates
 
   # Replaces each external() marker in a predicted event with a placeholder
   # naming the step, the event's index and the field's path.

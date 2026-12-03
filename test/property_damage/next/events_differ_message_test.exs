@@ -10,8 +10,8 @@ defmodule PropertyDamage.Next.EventsDifferMessageTest do
   alias PropertyDamage.Next
   alias PropertyDamage.Next.{Failure, Gen, StepSpec}
 
-  @either "Either the system under test or the simulator is wrong; PD cannot tell which."
-  @sent "PD sent the leaf these assigns:"
+  @either "Either the system under test or the simulator is wrong; PropertyDamage cannot tell which."
+  @sent "PropertyDamage sent the leaf these assigns:"
   @belongs "If a correct system hides this data, the system is wrong; if not, the data belongs in the command."
 
   defmodule Pinged do

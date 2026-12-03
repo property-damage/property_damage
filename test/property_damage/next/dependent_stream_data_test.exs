@@ -93,8 +93,9 @@ defmodule PropertyDamage.Next.DependentStreamDataTest do
   @field_site %{site: :field, command: F.PlainFrom, key: :derived, spec: nil}
   @assign_site %{site: :assign, command: Base, key: :echo, spec: 1}
 
-  @merged_text "a StreamData generator. PD's engine cannot fit its value when the field it " <>
-                 "depends on changes. Return one of PD's descriptions instead: integer/1, " <>
+  @merged_text "a StreamData generator. PropertyDamage's engine cannot fit its value when the " <>
+                 "field it depends on changes. Return one of PropertyDamage's descriptions " <>
+                 "instead: integer/1, " <>
                  "member_of/1 or boolean/0."
 
   # The number of warnings in `log`: each names PD's three descriptions once.

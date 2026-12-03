@@ -1,12 +1,21 @@
 defmodule PropertyDamage.Next.Gen do
   @moduledoc """
-  Generators for command fields, under StreamData's names.
+  Generators for command fields, under StreamData's names, so that a
+  command's generator map reads like StreamData code while the new
+  engine can still fit a stored value when a journal is replayed.
+
+      integer(1..5)
+      #=> %PropertyDamage.Next.Gen{kind: :integer, domain: 1..5}
+
+      list_of(integer(1..9))
+      #=> %PropertyDamage.Next.Gen{kind: :delegated, domain: %StreamData{...}}
 
   Three functions return a description of a draw instead of a generator:
-  `integer/1`, `member_of/1` and `boolean/0`. A description holds the kind
-  of draw and its domain and draws nothing; PD's engine draws it at a slot.
-  Because the engine reads the domain before it draws, it can tell whether a
-  stored value still fits when the domain moves on replay.
+  `integer/1`, `member_of/1` and `boolean/0`. A description holds the
+  kind of draw and its domain and draws nothing; PropertyDamage's engine
+  draws it at a slot. Because the engine reads the domain before it
+  draws, it can tell whether a stored value still fits when the domain
+  moves on replay.
 
   Every other public StreamData generator function is exported here under
   the same name and arity. It calls StreamData and tags the result as
@@ -38,9 +47,15 @@ defmodule PropertyDamage.Next.Gen do
   @delegated StreamData.__info__(:functions) -- (@not_generators ++ @descriptions)
 
   @doc """
-  Describes an integer draw over `range`, which must have a step of 1 and
-  hold at least one integer. Any other argument raises `ArgumentError`, as
-  StreamData refuses an argument that is not a range.
+  Describes an integer draw over `range`, so that an engine can tell
+  whether a stored integer still fits when the range moves on replay.
+
+      integer(1..5)
+      #=> %PropertyDamage.Next.Gen{kind: :integer, domain: 1..5}
+
+  `range` must have a step of 1 and hold at least one integer. Any other
+  argument raises `ArgumentError`, as StreamData refuses an argument that
+  is not a range.
   """
   @spec integer(Range.t()) :: t()
   def integer(%Range{first: first, last: last, step: 1} = range) when first <= last,
@@ -57,8 +72,14 @@ defmodule PropertyDamage.Next.Gen do
   end
 
   @doc """
-  Describes a draw of one member of `enumerable`, which must not be empty.
+  Describes a draw of one member of `enumerable`, so that an engine can
+  tell whether a stored member still fits when the list changes on
+  replay.
 
+      member_of(1..3)
+      #=> %PropertyDamage.Next.Gen{kind: :member, domain: [1, 2, 3]}
+
+  `enumerable` must not be empty: an empty list raises `ArgumentError`.
   An enumerable that is not a list is turned into a list first, so the
   engine can record the drawn member's index.
   """
@@ -71,7 +92,13 @@ defmodule PropertyDamage.Next.Gen do
 
   def member_of(enumerable), do: enumerable |> Enum.to_list() |> member_of()
 
-  @doc "Describes a draw of `false` or `true`, as a member draw."
+  @doc """
+  Describes a draw of `false` or `true`, as a member draw, so that the
+  engine records it as the index of the member drawn.
+
+      boolean()
+      #=> %PropertyDamage.Next.Gen{kind: :member, domain: [false, true]}
+  """
   @spec boolean() :: t()
   def boolean, do: %__MODULE__{kind: :member, domain: [false, true]}
 
@@ -80,7 +107,9 @@ defmodule PropertyDamage.Next.Gen do
 
     @doc """
     Calls `StreamData.#{name}/#{arity}` with descriptions in its arguments
-    converted to StreamData generators, and tags the result as delegated.
+    converted to StreamData generators, and tags the result as delegated,
+    so that a command's generator map can use it as it would use
+    StreamData's own. See the module documentation for the conversion.
     """
     def unquote(name)(unquote_splicing(args)) do
       delegate(unquote(name), unquote(args))
@@ -88,12 +117,21 @@ defmodule PropertyDamage.Next.Gen do
   end
 
   @doc """
-  Converts a generator to a StreamData generator.
+  Converts a generator to a StreamData generator, so that code which
+  needs StreamData, such as an engine, can draw any generator a command
+  returns.
+
+      to_stream_data(integer(1..5))
+      #=> a %StreamData{} that draws an integer from 1 to 5
+
+      to_stream_data({:ok, integer(1..3)})
+      #=> {:ok, %StreamData{}}
 
   A description becomes the StreamData generator of the same domain, a
   delegated value gives back its StreamData generator, and a `%StreamData{}`
   is returned unchanged. An atom stays an atom and a tuple has each of its
-  elements converted, since StreamData takes both as generators.
+  elements converted, since StreamData takes both as generators. Any
+  other value raises `ArgumentError`.
   """
   @spec to_stream_data(t() | StreamData.t(term()) | atom() | tuple()) ::
           StreamData.t(term()) | atom() | tuple()

@@ -1,17 +1,35 @@
 defmodule PropertyDamage.Next.Step do
   @moduledoc """
-  One drawn step of a plan: the command and the assigns for the ports.
+  One drawn step of a plan: the command and the assigns for the ports. A
+  plan's `steps` hold these structs, so a test or a failure reader can
+  see what each step drew and which commands it sends.
+
+  A step at slot 2 whose step spec picked the alternative
+  `[Authorize, Capture]` of a drawn `Pay`:
+
+      %PropertyDamage.Next.Step{
+        key: {0, 2},
+        spec_id: 1,
+        command: %Pay{amount: 30},
+        assigns: %{},
+        path: {1, [%Authorize{amount: 30}, %Capture{amount: 30}]},
+        leaves: [
+          %{key: {{0, 2}, 0}, command: %Authorize{amount: 30}, assigns: %{}},
+          %{key: {{0, 2}, 1}, command: %Capture{amount: 30}, assigns: %{}}
+        ]
+      }
 
   `key` is the step's `{lane, slot}`, and `spec_id` the id of the spec it
   was drawn from. A step of a plan with one lane, or of the prefix of a
   plan with two lanes, has key `{0, slot}`; a step in a lane has key
-  `{1, slot}` or `{2, slot}`. The step is PD's own: the ports receive the command and
-  the assigns, never the step.
+  `{1, slot}` or `{2, slot}`. The step itself never leaves
+  PropertyDamage: the ports receive the command and the assigns, never
+  the step.
 
   For a step whose spec has alternatives, `command` is the drawn command
-  the alternatives run from, and `assigns` the assigns the step itself drew;
-  the commands PD sends are the step's leaves. `path` and `leaves` are
-  `nil` for a step whose spec has none.
+  the alternatives run from, and `assigns` the assigns the step itself
+  drew; the commands PropertyDamage sends are the step's leaves. `path`
+  and `leaves` are `nil` for a step whose spec has none.
 
   `path` is `{index, commands}`: the index of the alternative picked at the
   step, counted from 0 in the order the function given to
@@ -36,10 +54,11 @@ defmodule PropertyDamage.Next.Step do
   step with leaves is sent only as a leaf, when a node picks `parent()`.
   A step without leaves sends its own command and assigns under its key.
   The checks run after each leaf, and a failing leaf fails the run at its
-  step.
+  step. [Steps with alternatives](expansions.md) teaches how a step gets
+  leaves.
   """
 
-  @typedoc "A command PD sends for a step, with the assigns it carries."
+  @typedoc "A command PropertyDamage sends for a step, with the assigns it carries."
   @type leaf :: %{key: term(), command: struct(), assigns: map()}
 
   @enforce_keys [:key, :spec_id, :command]

@@ -1,13 +1,26 @@
 defmodule PropertyDamage.Next.Engine.StreamDataSource do
   @moduledoc """
   An engine that draws every generator through StreamData from a random
-  source that records each range draw and fits it on replay.
+  source that records each range draw and fits it on replay. Because it
+  fits a value part by part, it can fit a StreamData value that depends
+  on another field, which PropertyDamage's own engine cannot. It needs a
+  StreamData with open `:rand` seams (see "The StreamData it needs"
+  below); on StreamData 1.4.0 as released it raises.
 
-  PD's descriptions are drawn this way too: `integer/1`, `member_of/1` and
-  `boolean/0` are converted with `PropertyDamage.Next.Gen.to_stream_data/1`,
-  so on this engine an integer or member field gives the same kind of entry
-  as any other generator. Every draw is made at the size
-  `PropertyDamage.Next.Steering.size/0`, as with PD's own engine.
+      PropertyDamage.Next.run(
+        model: Wallet.Model,
+        adapter: Wallet.Adapter,
+        seed: 1,
+        engine: PropertyDamage.Next.Engine.StreamDataSource
+      )
+
+  PropertyDamage's descriptions are drawn this way too: `integer/1`,
+  `member_of/1` and `boolean/0` are converted with
+  `PropertyDamage.Next.Gen.to_stream_data/1`, so on this engine an
+  integer or member field gives the same kind of entry as any other
+  generator. Every draw is made at the size
+  `PropertyDamage.Next.Steering.size/0`, as with PropertyDamage's own
+  engine.
 
   ## The source
 
@@ -58,9 +71,9 @@ defmodule PropertyDamage.Next.Engine.StreamDataSource do
 
   ## Dependent generators
 
-  A generator that a `from/2` function, a `fields:` function or a dependent
-  assign returned is drawn the same way, so its value is fitted part by part when the value it
-  depends on changes. This engine exports `fits_dependent?/1` answering
+  A generator that a `from/2` function, a `fields:` function or a
+  dependent assign returned is drawn the same way, so its value is fitted
+  part by part when the value it depends on changes. This engine exports `fits_dependent?/1` answering
   `true`, so generation neither warns nor raises about such a site and
   keeps no site (see `PropertyDamage.Next.Engine`).
 
@@ -70,8 +83,8 @@ defmodule PropertyDamage.Next.Engine.StreamDataSource do
   that lets a `:rand` state carrying `:split` split itself and hands a state
   carrying `:uniform_range` both bounds of every range draw, the level
   sizes of `tree/2` included. StreamData 1.4.0 as released has none of
-  these seams. On it the source is asked only once,
-  for the integer StreamData seeds its own state from, and the value is
+  these seams. On it the source is asked only once, for the integer
+  StreamData seeds its own state from, and the value is
   then drawn without the source, so nothing is recorded or fitted. The
   engine detects that the source was never split and raises
   `ArgumentError` saying so.
@@ -93,24 +106,49 @@ defmodule PropertyDamage.Next.Engine.StreamDataSource do
   @typedoc "An entry of this engine."
   @type entry :: {:source, term(), [{position(), drawn()}]}
 
-  @doc "The tag of this engine's entries."
+  @doc """
+  Returns the tag of this engine's entries, so that code reading a
+  journal, such as the shrinker, can tell them from other entries.
+
+      StreamDataSource.tag()
+      #=> :source
+  """
   @spec tag() :: :source
   def tag, do: @tag
 
-  @doc "Answers `true`: this engine fits a dependent StreamData value."
+  @doc """
+  Answers `true`: this engine fits a dependent StreamData value, so
+  generation neither warns nor raises about such a site (see
+  `PropertyDamage.Next.Engine`).
+
+      StreamDataSource.fits_dependent?(list_of(integer(1..9)))
+      #=> true
+  """
   @spec fits_dependent?(term()) :: true
   def fits_dependent?(_generator), do: true
 
   @doc """
-  The recorded positions of `entry`, each with the value and bounds drawn
-  there, in draw order (see the module documentation).
+  Returns the recorded positions of `entry`, each with the value and
+  bounds drawn there, in draw order (see the module documentation), so
+  that a shrinker can lower each recorded value on its own.
+
+      StreamDataSource.positions({:source, 7, [{{[0], 0}, {7, 1, 10}}]})
+      #=> [{{[0], 0}, {7, 1, 10}}]
   """
   @spec positions(entry()) :: [{position(), drawn()}]
   def positions({@tag, _value, positions}) when is_list(positions), do: positions
 
   @doc """
-  `entry` with the value at `position` replaced by `value`, its recorded
-  bounds kept. An entry that does not hold `position` is returned unchanged.
+  Returns `entry` with the value at `position` replaced by `value`, its
+  recorded bounds kept, so that a shrinker can store a lowered value that
+  the next draw fits. An entry that does not hold `position` is returned
+  unchanged.
+
+      StreamDataSource.put_position({:source, 7, [{{[0], 0}, {7, 1, 10}}]}, {[0], 0}, 1)
+      #=> {:source, 7, [{{[0], 0}, {1, 1, 10}}]}
+
+  The entry's stored value, 7 here, is not changed: the next draw
+  answers the position from the new recorded value.
   """
   @spec put_position(entry(), position(), integer()) :: entry()
   def put_position({@tag, stored, positions}, position, value) when is_integer(value) do

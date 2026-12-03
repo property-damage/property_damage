@@ -1,12 +1,25 @@
 defmodule PropertyDamage.Next.StepSpec do
   @moduledoc """
-  How PD draws one kind of step: what a model writes.
+  A step spec: how PropertyDamage draws one kind of step. A model writes
+  its step specs in `steps/0`, so that the new engine knows which
+  commands a plan may hold, how often, when, and with which fields and
+  assigns.
 
-  A spec holds a command module (an atom; PD builds a struct of it only at
-  a draw), a weight, an optional `when:` predicate, the fields the module's
-  `generator/2` receives (`fields`), and the assigns
-  for the ports. PD sets `id` to the spec's position in the model's list,
-  counted from 1, when it loads the model; a model never writes an id.
+      def steps do
+        StepSpec.normalize([
+          {TopUp, weight: 3},
+          {Withdraw, when: fn %{state: state} -> state.expected > 0 end}
+        ])
+      end
+
+  A spec holds a command module (an atom; PropertyDamage builds a struct
+  of it only at a draw), a weight, an optional `when:` predicate, the
+  fields the module's `generator/2` receives (`fields`), and the assigns
+  for the ports. PropertyDamage sets `id` to the spec's position in the
+  model's list, counted from 1, when it loads the model; a model never
+  writes an id. [Getting started with the new engine](next_getting_started.md#4-the-model-and-its-step-specs)
+  writes a first list of step specs, and [Steps with
+  alternatives](expansions.md) teaches `rewrite/2` and the alternatives.
 
   ## Members
 
@@ -21,8 +34,8 @@ defmodule PropertyDamage.Next.StepSpec do
         RefundedTotal
       ])
 
-  In a step's keyword list PD reads `weight:`, `when:`, `fields:` and
-  `assigns:`. Any other key raises, naming the key and the place.
+  In a step's keyword list PropertyDamage reads `weight:`, `when:`, `fields:`
+  and `assigns:`. Any other key raises, naming the key and the place.
 
   ## One argument: the scope
 
@@ -53,8 +66,8 @@ defmodule PropertyDamage.Next.StepSpec do
   functions in order.
 
   A returned list holds the alternatives of the given spec, which stays one
-  spec: PD attaches the alternatives to it, in the order returned, in its
-  `alternatives` field. An empty list raises. An alternative is one of:
+  spec: PropertyDamage attaches the alternatives to it, in the order returned,
+  in its `alternatives` field. An empty list raises. An alternative is one of:
 
     * `parent()`: the drawn command as it is;
     * a sequence: a list of entries, run one after another;
@@ -86,15 +99,15 @@ defmodule PropertyDamage.Next.StepSpec do
   `recurse/1` function creates during generation are checked when it
   creates them.
 
-  `when:` on an entry is a gate. PD calls it with the entry's scope before
-  it draws the entry, and before its pick if the entry has alternatives of
-  its own, once per draw. A result of `false` or `nil` withholds the entry:
-  it is not sent, predicts nothing and draws nothing, so the journal holds
-  no key under its node, and a later entry's `predicted` has no key for its
-  name. The entries after it keep their positions and keys. A gate reads
-  predictions, typically with `PropertyDamage.Next.Command.event?/3`; a
-  value the system under test makes is a placeholder at that point, so a
-  gate may not test it.
+  `when:` on an entry is a gate. PropertyDamage calls it with the entry's
+  scope before it draws the entry, and before its pick if the entry has
+  alternatives of its own, once per draw. A result of `false` or `nil`
+  withholds the entry: it is not sent, predicts nothing and draws nothing, so
+  the journal holds no key under its node, and a later entry's `predicted` has
+  no key for its name. The entries after it keep their positions and keys. A
+  gate reads predictions, typically with
+  `PropertyDamage.Next.Command.event?/3`; a value the system under test makes
+  is a placeholder at that point, so a gate may not test it.
 
       [
         {Authorize, as: :auth},
@@ -106,21 +119,20 @@ defmodule PropertyDamage.Next.StepSpec do
   A spec given as an entry keeps its `when:`, which is then the entry's
   gate. A `parent()` entry has no gate.
 
-  `fields:` is a map from field name to value or generator, or a function
-  of the scope that returns such a map; `PropertyDamage.Next.Command.event/3`
-  reads an earlier named entry's predicted event from the scope. PD hands
-  the map to the command's `generator/2` exactly as written, so `amount:
-  50` arrives as the integer 50, and the generator merges it over its own
-  (see `PropertyDamage.Next.Command`). Each key must be a field of the
-  command's struct: a map is checked when the model loads, and what a
-  function returns at each draw. `fields:` on a command module that
+  `fields:` is a map from field name to value or generator, or a function of
+  the scope that returns such a map; `PropertyDamage.Next.Command.event/3`
+  reads an earlier named entry's predicted event from the scope.
+  PropertyDamage hands the map to the command's `generator/2` exactly as
+  written, so `amount: 50` arrives as the integer 50, and the generator merges
+  it over its own (see `PropertyDamage.Next.Command`). Each key must be a
+  field of the command's struct: a map is checked when the model loads, and
+  what a function returns at each draw. `fields:` on a command module that
   defines `generator/1` raises when the model loads. A StreamData generator
-  that a function returns may depend on other draws, so where the
-  command's generator map holds it, PD treats it as one a `from/2`
-  function returns (see the `:dependent_stream_data` option of
-  `PropertyDamage.Next.plan/3`).
-  `assigns:` is a map from key to generator, or a function of the drawn
-  command that returns such a map.
+  that a function returns may depend on other draws, so where the command's
+  generator map holds it, PropertyDamage treats it as one a `from/2` function
+  returns (see the `:dependent_stream_data` option of
+  `PropertyDamage.Next.plan/3`). `assigns:` is a map from key to generator, or
+  a function of the drawn command that returns such a map.
 
   `merge/2` sets `fields:` and `assigns:` on a spec. `weight:`, `when:` and
   `as:` raise there.
@@ -146,28 +158,28 @@ defmodule PropertyDamage.Next.StepSpec do
   pending, and generation applies it when it reaches the entry.
 
   A function given to a later `rewrite/2` that changes a spec, rather than
-  expanding it, also changes every spec that has alternatives, since PD
-  draws such a spec's command and assigns before it picks an alternative.
-  To learn which it does, `rewrite/2` calls it once on such a spec. A list it
-  returns there expands the spec where it runs as it is, through a
-  `parent()` alternative, and is dropped for a spec without one.
+  expanding it, also changes every spec that has alternatives, since
+  PropertyDamage draws such a spec's command and assigns before it picks an
+  alternative. To learn which it does, `rewrite/2` calls it once on such a
+  spec. A list it returns there expands the spec where it runs as it is,
+  through a `parent()` alternative, and is dropped for a spec without one.
 
   ## Generation
 
-  At a step whose spec has alternatives, PD draws the spec's command and
-  assigns, then picks one alternative by weight among those whose `when:`
-  holds, and records the pick in the journal under `{node, :path}`, where
-  `node` is the step's key. A `shared:` value is drawn once, under
-  `{node, :path, name}`, in name order; a plain value is used as it is.
-  Then each entry runs in order: the entry at position `p`, counted from 0,
-  has the key `{node, p}` and is a node of its own, drawn and expanded the
-  same way, depth first, unless its `when:` withholds it. A `parent()` entry sends the drawn command of its
-  node and draws nothing of its own. A node that picks `parent()`, and an
-  entry with no alternatives, is a leaf: a command PD sends, which the
-  simulator predicts in turn, so a later entry is drawn from the state
-  after the earlier leaves. A leaf carries the assigns of every node above
-  it, merged from the step down with `Map.merge/2`, its own last. See
-  `PropertyDamage.Next.Step` for the leaves of a step.
+  At a step whose spec has alternatives, PropertyDamage draws the spec's
+  command and assigns, then picks one alternative by weight among those whose
+  `when:` holds, and records the pick in the journal under `{node, :path}`,
+  where `node` is the step's key. A `shared:` value is drawn once, under
+  `{node, :path, name}`, in name order; a plain value is used as it is. Then
+  each entry runs in order: the entry at position `p`, counted from 0, has the
+  key `{node, p}` and is a node of its own, drawn and expanded the same way,
+  depth first, unless its `when:` withholds it. A `parent()` entry sends the
+  drawn command of its node and draws nothing of its own. A node that picks
+  `parent()`, and an entry with no alternatives, is a leaf: a command
+  PropertyDamage sends, which the simulator predicts in turn, so a later entry
+  is drawn from the state after the earlier leaves. A leaf carries the assigns
+  of every node above it, merged from the step down with `Map.merge/2`, its
+  own last. See `PropertyDamage.Next.Step` for the leaves of a step.
 
   If no alternative is offered at a node, generation raises. A leaf may sit
   at most 32 levels below its step: an expansion that would go deeper
@@ -202,14 +214,26 @@ defmodule PropertyDamage.Next.StepSpec do
   defmodule Alternative do
     @moduledoc """
     One way a step may run: the drawn command as it is, or a sequence of
-    entries.
+    entries. `PropertyDamage.Next.StepSpec.rewrite/2` builds these structs
+    from the list a function returns, and stores them in the spec's
+    `alternatives` field, so that generation can pick one at each draw.
 
-    `entries` is `:parent` for the alternative that runs the drawn command as
-    it is, and otherwise a list of `%PropertyDamage.Next.StepSpec{}`, one per
-    entry. PD picks among the alternatives of a step by `weight`. `when` is
-    `nil` or a function of one `PropertyDamage.Next.Scope` that says
-    whether the alternative is offered. `shared` is `nil`, a map or a
-    function of the scope: the values every entry of the sequence sees.
+        StepSpec.rewrite([Pay, Refund], fn
+          %StepSpec{command: Pay} -> [parent(), [{Authorize, []}, {Capture, []}]]
+          spec -> spec
+        end)
+
+    Here the `Pay` spec gets two alternatives: one whose `entries` is
+    `:parent`, and one whose `entries` holds an `Authorize` spec and a
+    `Capture` spec.
+
+    `entries` is `:parent` for the alternative that runs the drawn command
+    as it is, and otherwise a list of `%PropertyDamage.Next.StepSpec{}`,
+    one per entry. PropertyDamage picks among the alternatives of a step by
+    `weight`. `when` is `nil` or a function of one
+    `PropertyDamage.Next.Scope` that says whether the alternative is
+    offered. `shared` is `nil`, a map or a function of the scope: the
+    values every entry of the sequence sees.
     """
 
     defstruct entries: :parent, weight: 1, when: nil, shared: nil
@@ -282,15 +306,21 @@ defmodule PropertyDamage.Next.StepSpec do
   @merge_keys [:fields, :assigns]
 
   @doc """
-  Turns a list of members into specs, in order, and returns them.
+  Turns a list of members into specs, in order, and returns them. A
+  model's `steps/0` passes its list through this function, since the new
+  engine reads step specs, not bare modules.
+
+      StepSpec.normalize([
+        {TopUp, weight: 3},
+        {Withdraw, when: fn %{state: state} -> state.expected > 0 end}
+      ])
 
   `entries` is a list of members: `Module` is `{Module, []}`. In
-  `{Module, keyword}` the keyword list holds PD's own keys, checked
-  strictly: `weight`, `when`, `fields` and `assigns`. `when:` and a
+  `{Module, keyword}` the keyword list holds PropertyDamage's own keys,
+  checked strictly: `weight`, `when`, `fields` and `assigns`. `when:` and a
   `fields:` function each receive one `PropertyDamage.Next.Scope`. A
-  `%StepSpec{}` is
-  taken as it is. The specs have no `id` yet; PD sets it when it loads the
-  model (see `PropertyDamage.Next.Model`).
+  `%StepSpec{}` is taken as it is. The specs have no `id` yet; PropertyDamage
+  sets it when it loads the model (see `PropertyDamage.Next.Model`).
 
   Raises `ArgumentError` for a module that does not use
   `PropertyDamage.Next.Command`, for a key outside the four above, for a
@@ -338,24 +368,32 @@ defmodule PropertyDamage.Next.StepSpec do
   # --- Values of fields: and assigns:
 
   @doc """
-  Sets `fields:` and `assigns:` on `spec` and returns the spec.
+  Sets `fields:` and `assigns:` on `spec` and returns the spec, so that a
+  layer given to `rewrite/2` can add fields or assigns to specs it did
+  not write.
+
+      StepSpec.rewrite(steps, fn
+        %StepSpec{command: Pay} = spec -> StepSpec.merge(spec, assigns: %{retry: boolean()})
+        spec -> spec
+      end)
 
   This is the one function that sets fields and assigns on a spec.
   `keyword` takes `fields:` and `assigns:`. `fields:` is a map from field
   name to value or generator, or a function of one argument, the
-  `PropertyDamage.Next.Scope` of the place where the spec is drawn. PD
-  hands it to the command's `generator/2`,
-  which merges it over its own map. A `fields:` value composes with the one
-  the spec already has: each side is resolved, a map as it is and a
-  function called with the scope, and the later side's keys win, while the
-  earlier keys it does not name stay. Two maps merge at once into a map;
-  with a function on either side, the spec holds a function of the scope
-  that resolves and merges both sides at each draw. A key that is not a field of
-  the command's struct raises, and so does `fields:` on a command module that
-  defines `generator/1`. `assigns:` is a map from key to generator or mint
-  marker, or a function of the drawn command that returns such a map. A map
-  sets its keys. A function adds to the functions the spec already has: at
-  a draw PD calls each in order, and the later one wins a key they share.
+  `PropertyDamage.Next.Scope` of the place where the spec is drawn.
+  PropertyDamage hands it to the command's `generator/2`, which merges it
+  over its own map. A `fields:` value composes with the one the spec
+  already has: each side is resolved, a map as it is and a function
+  called with the scope, and the later side's keys win, while the earlier
+  keys it does not name stay. Two maps merge at once into a map; with a
+  function on either side, the spec holds a function of the scope that
+  resolves and merges both sides at each draw. A key that is not a field
+  of the command's struct raises, and so does `fields:` on a command
+  module that defines `generator/1`. `assigns:` is a map from key to
+  generator or mint marker, or a function of the drawn command that
+  returns such a map. A map sets its keys. A function adds to the
+  functions the spec already has: at a draw PropertyDamage calls each in
+  order, and the later one wins a key they share.
 
   Raises `ArgumentError` for any other key (`weight:`, `when:` and `as:`
   included), naming `merge/2`; for a `fields:` or `assigns:` value of
@@ -596,8 +634,13 @@ defmodule PropertyDamage.Next.StepSpec do
 
   @doc """
   Stands for the spec a function given to `rewrite/2` received, inside the
-  list that function returns. It takes no arguments and returns a marker
-  that only `rewrite/2` reads.
+  list that function returns, so that one alternative can run the drawn
+  command as it is. It takes no arguments and returns a marker that only
+  `rewrite/2` reads.
+
+      StepSpec.rewrite([TopUp], once(fn %StepSpec{command: TopUp} ->
+        [parent(), [{TopUp, fields: %{amount: 10}}, {TopUp, fields: %{amount: 10}}]]
+      end))
 
   As an alternative it is the drawn command as it is. As an entry of a
   sequence it sends the drawn command, which carries the command of the
@@ -612,7 +655,11 @@ defmodule PropertyDamage.Next.StepSpec do
   def parent, do: %Parent{}
 
   @doc """
-  Wraps `fun` so that `rewrite/2` applies it only to the specs it is given.
+  Wraps `fun` so that `rewrite/2` applies it only to the specs it is
+  given, which lets `fun` return entries of the same command without
+  expanding them again.
+
+      StepSpec.rewrite([TopUp], once(&split/1))
 
   `fun` is a function of one spec that returns a spec or a non-empty list
   of alternatives, as `rewrite/2` takes it. The result is a value to give
@@ -626,8 +673,11 @@ defmodule PropertyDamage.Next.StepSpec do
   def once(fun) when is_function(fun, 1), do: %Reach{fun: fun, mode: :once}
 
   @doc """
-  Wraps `fun` so that `rewrite/2` also applies it to the entries it produced,
-  one level at a time.
+  Wraps `fun` so that `rewrite/2` also applies it to the entries it
+  produced, one level at a time, which lets an expansion nest: a top-up
+  that splits into top-ups that may split again.
+
+      StepSpec.rewrite([TopUp], recurse(&split/1))
 
   `fun` is a function of one spec that returns a spec or a non-empty list
   of alternatives, as `rewrite/2` takes it. The result is a value to give
@@ -643,7 +693,14 @@ defmodule PropertyDamage.Next.StepSpec do
   def recurse(fun) when is_function(fun, 1), do: %Reach{fun: fun, mode: :recurse}
 
   @doc """
-  Changes the specs of `members` with `fun`, and returns the specs.
+  Changes the specs of `members` with `fun`, and returns the specs. A
+  model uses it to give a step alternatives, or to change specs with a
+  layer, and the run report counts the specs each function changed.
+
+      StepSpec.rewrite([Pay, Refund], fn
+        %StepSpec{command: Pay} -> [parent(), [{Authorize, []}, {Capture, []}]]
+        spec -> spec
+      end)
 
   `members` is a list of members, taken as `normalize/1` takes it. `fun`
   is a function of one spec, or such a function wrapped with `once/1` or
@@ -952,7 +1009,7 @@ defmodule PropertyDamage.Next.StepSpec do
   # for field, and so is one derived from the received spec with a change.
   defp given?(returned, received), do: returned == received
 
-  # Removes the stamp from a spec PD accepts from a function, and from the
+  # Removes the stamp from a spec PropertyDamage accepts from a function, and from the
   # specs its alternatives hold, so that none outlives the call that set it.
   defp unstamp(%__MODULE__{alternatives: alternatives} = spec) when is_list(alternatives),
     do: %{spec | stamp: nil, alternatives: Enum.map(alternatives, &unstamp_entries/1)}

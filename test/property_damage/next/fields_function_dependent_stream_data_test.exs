@@ -145,8 +145,9 @@ defmodule PropertyDamage.Next.FieldsFunctionDependentStreamDataTest do
   @fields_site %{site: :fields, command: ViaFields, key: :amount, spec: 1}
   @from_site %{site: :field, command: ViaFrom, key: :amount, spec: nil}
 
-  @merged_text "a StreamData generator. PD's engine cannot fit its value when the field it " <>
-                 "depends on changes. Return one of PD's descriptions instead: integer/1, " <>
+  @merged_text "a StreamData generator. PropertyDamage's engine cannot fit its value when the " <>
+                 "field it depends on changes. Return one of PropertyDamage's descriptions " <>
+                 "instead: integer/1, " <>
                  "member_of/1 or boolean/0."
 
   defp plan(model, mode), do: Next.plan(model, 1, max_steps: 3, dependent_stream_data: mode)
