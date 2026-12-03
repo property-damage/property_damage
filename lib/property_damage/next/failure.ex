@@ -61,8 +61,13 @@ defmodule PropertyDamage.Next.Failure do
   because the model raised while rebuilding their plan; they are not in
   `shrink_runs`.
   `shrink_ended` is `:cap` when the shrink stopped because it reached
-  `max_shrink_runs`, so the plan may shrink further, `:done` when the
-  shrink found no smaller plan to try, and `nil` when nothing was shrunk.
+  `max_shrink_runs`, `:time` when it stopped because it reached
+  `max_shrink_time`, so in both cases the plan may shrink further, `:done`
+  when the shrink found no smaller plan to try, and `nil` when nothing was
+  shrunk. When both limits are spent at one check, it is `:cap`.
+  `shrink_time` is the milliseconds the shrink took by its clock, from its
+  start to its end, a non-negative integer; it is 0 when nothing was
+  shrunk, when no plan failed and for a failure from `replay/2`.
   `original` holds the `plan`, `journal`, `step`, `reason` and `withdrawn`
   of the plan that failed first, its plan and journal as run; without a
   shrink they equal the final ones.
@@ -102,6 +107,7 @@ defmodule PropertyDamage.Next.Failure do
     withdrawn: [],
     shrink_runs: 0,
     shrink_dropped: 0,
+    shrink_time: 0,
     kept: []
   ]
 
@@ -125,7 +131,8 @@ defmodule PropertyDamage.Next.Failure do
           reason: reason(),
           shrink_runs: non_neg_integer(),
           shrink_dropped: non_neg_integer(),
-          shrink_ended: :cap | :done | nil,
+          shrink_ended: :cap | :time | :done | nil,
+          shrink_time: non_neg_integer(),
           sent_assigns: map() | nil,
           orders: %{count: pos_integer(), order: [term()]} | nil,
           kept: [PropertyDamage.Next.Engine.Dependent.site()],
@@ -176,7 +183,10 @@ defmodule PropertyDamage.Next.Failure do
   the leaf's key and its command as generation drew it, placeholders
   included. Then come the shrink runs.
   When the run budget ended the shrink, a last line says so and names the
-  option that sets the budget, `max_shrink_runs`. A failure with no plan
+  option that sets the budget, `max_shrink_runs`. When the time limit ended
+  it, the last line is `Shrinking stopped after <shrink_time> ms
+  (max_shrink_time). The plan may shrink further; raise max_shrink_time or
+  remove it.` A failure with no plan
   to blame renders its reason alone.
 
   A plan whose two lanes both hold a step gets a block that lists the lane
@@ -395,6 +405,13 @@ defmodule PropertyDamage.Next.Failure do
 
   defp notice(%__MODULE__{shrink_ended: :cap, shrink_runs: runs}),
     do: ["Shrinking stopped at #{runs} runs (max_shrink_runs). The plan may shrink further."]
+
+  defp notice(%__MODULE__{shrink_ended: :time, shrink_time: time}) do
+    [
+      "Shrinking stopped after #{time} ms (max_shrink_time). " <>
+        "The plan may shrink further; raise max_shrink_time or remove it."
+    ]
+  end
 
   defp notice(_failure), do: []
 end

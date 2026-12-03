@@ -73,7 +73,8 @@ defmodule PropertyDamage.Next do
     max_plans: 100,
     engine: Native,
     shrink: true,
-    max_shrink_runs: 100,
+    max_shrink_runs: 500,
+    max_shrink_time: nil,
     dependent_stream_data: :warn,
     lanes: 1,
     lane_steps: nil,
@@ -425,10 +426,26 @@ defmodule PropertyDamage.Next do
       `PropertyDamage.Next.Engine.Native`)
     * `:shrink` - whether to shrink the failing plan (default `true`)
     * `:max_shrink_runs` - the most plans executed while shrinking, the
-      final execution of the shrunk plan included (default 100). When the
+      final execution of the shrunk plan included (default 500). When the
       budget ends the search, the failure's `shrink_ended` is `:cap` and
       `PropertyDamage.Next.Failure.format/1` says the plan may shrink
       further
+    * `:max_shrink_time` - a positive integer of milliseconds, or `nil`
+      (default) for no limit. The shrink reads its clock when it starts,
+      before each execution of a candidate (where `:max_shrink_runs` is
+      checked) and when it ends, and stops at the first check where the
+      time since the start is at least the limit; the failure's
+      `shrink_ended` is then `:time`, its `shrink_time` is the milliseconds
+      the shrink took, and `PropertyDamage.Next.Failure.format/1` says the
+      plan may shrink further. When both limits are spent at one check,
+      `shrink_ended` is `:cap`. A check never interrupts an execution, so
+      no command is cut short, and a shrink passes the limit by at most one
+      plan execution: the closing execution of the kept plan starts only
+      while the limit has not passed, and once it has, the kept plan is the
+      last failing plan already executed. With a time limit, the kept plan
+      can differ between two runs of one seed, since where the clock stops
+      the shrink depends on the machine; replaying a kept plan's journal is
+      not affected
     * `:dependent_stream_data` - `:warn` (default) or `:raise`, as for
       `plan/3`
 
@@ -451,7 +468,14 @@ defmodule PropertyDamage.Next do
   compare across targets.
   """
   @spec run(keyword()) :: {:ok, Report.t()} | {:error, Failure.t()}
-  def run(opts) do
+  def run(opts), do: run(opts, clock: fn -> System.monotonic_time(:millisecond) end)
+
+  # `seams` exists for tests: `clock` is a zero-arity function that answers
+  # integer milliseconds, read by the shrink instead of the system clock.
+  @doc false
+  @spec run(keyword(), keyword()) :: {:ok, Report.t()} | {:error, Failure.t()}
+  def run(opts, seams) do
+    clock = seams |> Keyword.validate!([:clock]) |> Keyword.fetch!(:clock)
     opts = Keyword.validate!(opts, @run_opts)
     model = module!(opts, :model)
     adapter = module!(opts, :adapter)
@@ -461,6 +485,7 @@ defmodule PropertyDamage.Next do
     max_plans = max_plans!(opts[:max_plans])
     shrink = shrink!(opts[:shrink])
     max_shrink_runs = max_shrink_runs!(opts[:max_shrink_runs])
+    max_shrink_time = max_shrink_time!(opts[:max_shrink_time])
     mode!(opts[:dependent_stream_data])
     never_drawn!(opts[:never_drawn])
     specs = Model.specs!(model)
@@ -489,6 +514,8 @@ defmodule PropertyDamage.Next do
         plan_opts: plan_opts,
         shrink: shrink,
         max_shrink_runs: max_shrink_runs,
+        max_shrink_time: max_shrink_time,
+        clock: clock,
         never_drawn: opts[:never_drawn],
         ignored: ignored,
         adapter: adapter,
@@ -602,17 +629,18 @@ defmodule PropertyDamage.Next do
     # entry rather than raise (see `plan/3`).
     build = &trace(ctx.model, ctx.specs, &1, rebuild_opts(ctx.plan_opts))
 
-    {final, runs, ended, dropped, warned} =
+    {final, runs, ended, time, dropped, warned} =
       if ctx.shrink do
-        shrink(found, build, ctx.execute, ctx.max_shrink_runs, seen.warned)
+        shrink(found, build, ctx, seen.warned)
       else
-        {found, 0, nil, 0, seen.warned}
+        {found, 0, nil, 0, 0, seen.warned}
       end
 
     failure = %{
       failure(final, seen.plans, found, runs, dropped)
       | kept: warned,
-        shrink_ended: ended
+        shrink_ended: ended,
+        shrink_time: time
     }
 
     report = %{base | kept: warned, withdrawn: failure.withdrawn}
@@ -691,7 +719,8 @@ defmodule PropertyDamage.Next do
   # `{:error, step, reason, plan_as_run}`, so the assigns each failing
   # candidate's leaf was sent live there too, by the plan as run, which is
   # the plan the shrinker adopts, and the final plan's go to its failure.
-  defp shrink(found, build, execute, max_shrink_runs, warned) do
+  defp shrink(found, build, ctx, warned) do
+    execute = ctx.execute
     slot = {__MODULE__, :warned, make_ref()}
     sent_slot = {__MODULE__, :sent, make_ref()}
     Process.put(slot, {warned, 0})
@@ -720,14 +749,22 @@ defmodule PropertyDamage.Next do
     end
 
     try do
-      {final, runs, ended} = Shrinker.search(found, build, execute, max_shrink_runs)
+      {final, runs, ended, time} =
+        Shrinker.search(
+          found,
+          build,
+          execute,
+          ctx.max_shrink_runs,
+          ctx.max_shrink_time,
+          ctx.clock
+        )
 
       {sent, orders, leaf} =
         Map.get(Process.get(sent_slot), plan_id(final.plan), {nil, nil, nil})
 
       final = Map.merge(final, %{sent: sent, orders: orders, leaf: leaf})
       {warned, dropped} = Process.get(slot)
-      {final, runs, ended, dropped, warned}
+      {final, runs, ended, time, dropped, warned}
     after
       Process.delete(slot)
       Process.delete(sent_slot)
@@ -790,9 +827,9 @@ defmodule PropertyDamage.Next do
     * `:engine` and `:dependent_stream_data`
     * `:max_steps`, `:lanes`, `:lane_steps` and `:yields`
 
-  `replay/2` takes no `:seed`, `:max_plans`, `:shrink`, `:max_shrink_runs`
-  or `:never_drawn`: it builds one plan and neither shrinks nor searches,
-  and any of them raises `ArgumentError`. The journal records the number of
+  `replay/2` takes no `:seed`, `:max_plans`, `:shrink`, `:max_shrink_runs`,
+  `:max_shrink_time` or `:never_drawn`: it builds one plan and neither
+  shrinks nor searches, and any of them raises `ArgumentError`. The journal records the number of
   slots, so `:max_steps` is not needed; if given, it must equal the
   journal's number of slots, or `ArgumentError` is raised. The journal also
   records its lanes, so `:lanes`, `:lane_steps` and `:yields` are not
@@ -1097,4 +1134,12 @@ defmodule PropertyDamage.Next do
 
   defp max_shrink_runs!(other),
     do: raise(ArgumentError, "max_shrink_runs is a positive integer, got: #{inspect(other)}")
+
+  defp max_shrink_time!(nil), do: nil
+  defp max_shrink_time!(n) when is_integer(n) and n > 0, do: n
+
+  defp max_shrink_time!(other) do
+    raise ArgumentError,
+          "max_shrink_time is a positive integer of milliseconds, got: #{inspect(other)}"
+  end
 end

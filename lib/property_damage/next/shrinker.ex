@@ -148,6 +148,14 @@ defmodule PropertyDamage.Next.Shrinker do
   #
   # Every execution after the plan that first failed counts as a shrink
   # run, the last one included, and there are at most `max_runs` of them.
+  # A time limit stops the passes at the first check, before an execution,
+  # where the time since the start is at least the limit; when both limits
+  # are spent at one check, the run limit is the reason given. A check never
+  # interrupts an execution, so a search passes its time limit by at most
+  # one execution. The closing execution of the kept plan starts only while
+  # the time limit has not passed: once it has, whatever stopped the passes,
+  # that execution is skipped and the kept plan is the last failing plan
+  # already executed.
   # When the budget ends inside pass 3a, the failing candidate of the phase
   # with the fewest kept values is adopted before the last execution.
 
@@ -190,12 +198,39 @@ defmodule PropertyDamage.Next.Shrinker do
   @spec search(best(), (Journal.t() -> {Plan.t(), [term()]}), (Plan.t() -> term()), pos_integer()) ::
           {best(), non_neg_integer(), :cap | :done}
   def search(best, build, execute, max_runs) do
+    {final, runs, ended, _time} = search(best, build, execute, max_runs, nil, fn -> 0 end)
+    {final, runs, ended}
+  end
+
+  @doc """
+  As `search/4`, with a time limit. `max_time` is a number of milliseconds
+  or `nil` for no limit, and `clock` is a function that answers the
+  current time in integer milliseconds. The clock is read at the start,
+  after the passes and at the end, and, with a time limit, before each
+  execution of a candidate. Returns `{best, runs, ended, time}`, where
+  `ended` is `:cap`, `:time` or `:done` and `time` is the milliseconds the
+  search took by the clock. The closing execution of the kept plan is
+  skipped once the time limit has passed. When the run limit and the time
+  limit are both spent at one check, `ended` is `:cap`.
+  """
+  @spec search(
+          best(),
+          (Journal.t() -> {Plan.t(), [term()]}),
+          (Plan.t() -> term()),
+          pos_integer(),
+          pos_integer() | nil,
+          (-> integer())
+        ) :: {best(), non_neg_integer(), :cap | :time | :done, non_neg_integer()}
+  def search(best, build, execute, max_runs, max_time, clock) do
+    started = clock.()
+
     state = %{
       best: best,
       build: build,
       execute: execute,
       runs: 0,
       limit: max_runs - 1,
+      time: {started, max_time, clock},
       lowering: nil,
       alone: %{},
       ran: %{},
@@ -206,11 +241,17 @@ defmodule PropertyDamage.Next.Shrinker do
       try do
         {state |> cut_after_failure() |> elem(1) |> rounds(), :done}
       catch
-        {__MODULE__, :spent, spent} -> {adopt_fewest_kept(spent), :cap}
+        {__MODULE__, :spent, spent, why} -> {adopt_fewest_kept(spent), why}
       end
 
-    {final, runs} = finish(searched)
-    {final, runs, ended}
+    now = clock.()
+
+    if max_time && now - started >= max_time do
+      {searched.best, searched.runs, ended, now - started}
+    else
+      {final, runs} = finish(searched)
+      {final, runs, ended, clock.() - started}
+    end
   end
 
   # --- Passes
@@ -1145,9 +1186,15 @@ defmodule PropertyDamage.Next.Shrinker do
   end
 
   defp spend(%{runs: runs, limit: limit} = state) when runs >= limit,
-    do: throw({__MODULE__, :spent, state})
+    do: throw({__MODULE__, :spent, state, :cap})
 
-  defp spend(state), do: %{state | runs: state.runs + 1}
+  defp spend(%{time: {_started, nil, _clock}} = state), do: %{state | runs: state.runs + 1}
+
+  defp spend(%{time: {started, max_time, clock}} = state) do
+    if clock.() - started >= max_time,
+      do: throw({__MODULE__, :spent, state, :time}),
+      else: %{state | runs: state.runs + 1}
+  end
 
   # --- Failing the same way
 

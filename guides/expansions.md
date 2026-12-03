@@ -1879,14 +1879,18 @@ shrink also:
 exception module. For `:events_differ`, it means the same kind of
 difference: the number of events, the module of an event, or its fields.
 
-### The run budget
+### The shrink budget
 
-The shrink runs at most `:max_shrink_runs` plans (default 100). A failure
-at a leaf two or more levels below its step can need several hundred
-runs to reach the smallest plan, because every lift and every lowered
-pick costs a run. When the budget ends the shrink, `failure.shrink_ended`
-is `:cap` and the printed failure ends with a line that says so. Raise the
-budget for such a model:
+The shrink runs at most `:max_shrink_runs` plans (default 500). The
+default comes from a measurement: over 340 shrinks, 17 models with 20
+seeds each, the median shrink took 26 runs, 295 of the 340 (87 percent)
+converged within 100 runs, and all 340 converged by 470 runs. A default of
+100 stopped one shrink in eight before it finished; 500 stops none of
+those 340. A failure at a leaf two or more levels below its step can need
+several hundred runs to reach the smallest plan, because every lift and
+every lowered pick costs a run. When the budget ends the shrink,
+`failure.shrink_ended` is `:cap` and the printed failure ends with a line
+that says so. Raise the budget for such a model:
 
 <!-- pd-doc-verify: runnable -->
 ```elixir
@@ -1911,6 +1915,83 @@ Shrinking stopped at 3 runs (max_shrink_runs). The plan may shrink further.
 
 With a budget of 1,000, the shrink ends on its own, and `shrink_ended` is
 `:done`.
+
+#### What a shrink costs against a slow system
+
+Every run of the shrink sends the plan's commands to the system, so the
+time a shrink takes is the commands it sends times the time of one
+command. In the same 340 shrinks, a shrink sent a median of 76 commands
+and at most 2,481 (requests counted; setup and teardown excluded). At 100
+ms per command that is about 8 seconds for the median shrink and about 248
+seconds for the worst. At 20 ms per command it is about 1.6 seconds and
+about 50 seconds.
+
+#### Limiting the time
+
+`:max_shrink_time` is a number of milliseconds (default `nil`, no limit).
+The shrink reads a clock when it starts, before each execution of a
+candidate plan (the place where it checks `:max_shrink_runs`) and when it
+ends. It stops at the first check where the time since the start is at
+least the limit. Then `failure.shrink_ended` is `:time`, `failure.shrink_time`
+holds the milliseconds the shrink took, and the printed failure ends with a
+line that says so and names the option. When both limits are spent at one
+check, `shrink_ended` is `:cap`.
+
+A check never interrupts an execution, so no command is cut short. A
+shrink can pass its limit by at most one plan execution: the closing
+execution of the kept plan starts only while the limit has not passed, and
+once it has, the kept plan is the last failing plan the shrink already ran.
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.SlowAdapter do
+  # The same system, with 20 ms of latency on each command.
+  @behaviour PropertyDamage.Next.Adapter
+
+  @impl true
+  def setup(config, runtime), do: Wallet.MisreportingAdapter.setup(config, runtime)
+
+  @impl true
+  def execute(command, assigns, wallet) do
+    Process.sleep(20)
+    Wallet.MisreportingAdapter.execute(command, assigns, wallet)
+  end
+
+  @impl true
+  def teardown(wallet), do: Wallet.MisreportingAdapter.teardown(wallet)
+end
+
+{:error, limited} =
+  PropertyDamage.Next.run(
+    model: Wallet.UncheckedModel,
+    adapter: Wallet.SlowAdapter,
+    seed: 1,
+    max_shrink_time: 50
+  )
+
+limited.shrink_ended |> IO.inspect()
+
+limited
+|> PropertyDamage.Next.Failure.format()
+|> String.split("\n", trim: true)
+|> List.last()
+|> IO.puts()
+```
+
+The shrink stops on the time limit, and the last line of the printed
+failure reads like this (the number of milliseconds varies with the
+machine):
+
+```text
+Shrinking stopped after 126 ms (max_shrink_time). The plan may shrink further; raise max_shrink_time or remove it.
+```
+
+A time limit makes the kept plan depend on the machine: where the clock
+stops the shrink is not the same on a fast and a slow machine, so with a
+time limit the kept plan can differ between two runs of one seed. Without
+a time limit, one seed always keeps the same plan. Replaying the journal
+of a kept plan is not affected, since the journal replays to the plan it
+was saved from whatever stopped the shrink.
 
 ## Two lanes
 
@@ -2494,8 +2575,8 @@ These are the limits of steps with alternatives as built:
   prints each leaf as generation drew it, placeholders included, not the
   concrete command PD sent. A step that picked `parent()` prints one leaf
   line equal to its step line.
-- **The shrink budget.** The default of 100 shrink runs may stop before
-  the smallest plan of a deep expansion (see "The run budget").
+- **The shrink budget.** The default of 500 shrink runs may stop before
+  the smallest plan of a deep expansion (see "The shrink budget").
 - **Fields and generators.** `fields:` on a command module that defines
   `generator/1` raises when the model loads; define `generator/2` to
   receive fields and merge them over its own map. Nothing outside a
