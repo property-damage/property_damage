@@ -21,8 +21,11 @@ defmodule PropertyDamage.Next.Report do
     * `plans` - the number of plans the search executed
     * `withdrawn` - the slots withdrawn while building the plans, each as
       `%{key: key, command: module}`. For a failing run it is the failure's
-      own list. A plan the search draws from a seed never withdraws a slot,
-      so the list is empty unless the run failed on a shrunk plan
+      own list. For a passing run it holds the slots of the plans built
+      again while they ran, after a leaf's real events matched a listed
+      outcome of the simulator that the plan did not assume (see
+      [Run report](next_run_report.md#withdrawn)); it is empty when the
+      simulator lists no outcomes
     * `kept` - the sites where PropertyDamage's engine drew a dependent
       StreamData generator it cannot fit (see `PropertyDamage.Next.Plan`)
     * `layers` - one `%{layer: name, specs_changed: n}` per function
