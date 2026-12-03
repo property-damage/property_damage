@@ -4,12 +4,27 @@ defmodule PropertyDamage.Next.Shrinker do
   # edited journal; generation rebuilds its plan, fitting every stored value
   # to the domain it has now, and the plan is executed. A candidate is
   # adopted when it fails the same way as the plan it shrinks: the same
-  # kind of reason (see `class/1`) at the same step or an earlier one. A
+  # kind of reason (see `class/1`) at the same place or an earlier step. A
   # difference of events is classed by its kind (count, module or fields),
   # not by its leaf or its events, and a failure that moves to another leaf
-  # of the same step is at the same step. A candidate whose rebuilt plan
-  # has the steps and the schedule of the plan it shrinks is that same
-  # test case, and it is not executed.
+  # of the same step is at the same step.
+  #
+  # The place of a failure is `:startup` (a startup check failed, before
+  # every step), a step key `{lane, slot}`, or `:teardown` (a teardown check
+  # failed, after every step). A candidate fails at the place of the plan it
+  # shrinks when both are at `:startup`, both at `:teardown`, or both at step
+  # keys and the candidate's step is not later. A step and `:teardown` never
+  # replace each other, and neither do `:startup` and a step: a candidate
+  # that fixes the step failure and fails later is another failure, and one
+  # that fails earlier than a step is not the failure being shrunk. A failing
+  # setup (`nil`) matches only itself. A startup check reads the initial
+  # states, so no step affects it: it shrinks by the same passes as any
+  # failure, and ends at an empty plan when generation allows one, since
+  # every candidate that removes steps still fails at startup. Pass 1 and
+  # `cut_after_failure/1` do nothing for `:startup` and `:teardown`.
+  #
+  # A candidate whose rebuilt plan has the steps and the schedule of the
+  # plan it shrinks is that same test case, and it is not executed.
   #
   # Every edit works on steps, never on one leaf: the leaves of a step come
   # and go with it, and a pick of an alternative is a member value, which
@@ -1133,7 +1148,18 @@ defmodule PropertyDamage.Next.Shrinker do
   # --- Failing the same way
 
   defp same_way?({:error, step, reason}, best),
-    do: class(reason) == class(best.reason) and not later?(step, best.step)
+    do: class(reason) == class(best.reason) and same_place?(step, best.step)
+
+  # The place of a failure is `:startup`, a step key `{lane, slot}`, or
+  # `:teardown`; a failing setup has `nil`. A candidate keeps the place of
+  # the plan it shrinks: both at startup, both at teardown, both in setup,
+  # or both at step keys with the candidate's step not later. A step and
+  # `:teardown`, and `:startup` and a step, never replace each other.
+  defp same_place?(:startup, :startup), do: true
+  defp same_place?(:teardown, :teardown), do: true
+  defp same_place?(nil, nil), do: true
+  defp same_place?({_, _} = step, {_, _} = best), do: not later?(step, best)
+  defp same_place?(_step, _best), do: false
 
   defp later?(step, step), do: false
   defp later?({lane, slot}, {lane, best}), do: slot > best
@@ -1141,7 +1167,8 @@ defmodule PropertyDamage.Next.Shrinker do
   defp later?({0, _slot}, {_lane, _best}), do: false
   # Steps of the two lanes compare by slot.
   defp later?({_lane, slot}, {other, best}) when other != 0, do: slot > best
-  defp later?(_step, _best), do: true
+  # A lane step runs after every prefix step.
+  defp later?({_lane, _slot}, {0, _best}), do: true
 
   # The kind of a failure: the check that failed, the adapter's error
   # reason (its tag when it is a tagged tuple), the exception's module, or

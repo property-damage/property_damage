@@ -317,6 +317,137 @@ failure reproduces.
 `PropertyDamage.Next.Failure.format/1` prints a failure, and
 `failure.journal` replays it with `PropertyDamage.Next.replay/2`.
 
+## The checks a run accepts
+
+A `@check` function sits in a projection, and its first argument is that
+projection's state. This engine runs five forms:
+
+- `@check every: N` runs after every Nth command or event.
+- `@check every: CommandModule` runs after each command or event of that
+  module, as `Wallet.Balance` does with `Wallet.TopUp`.
+- `@check every: [CommandModule, ...]` runs after each command or event of
+  any listed module. A module listed twice runs the check once.
+- `@check at: :startup` runs once per execution, after `setup/2` and before
+  the first leaf, on the projection's initial state.
+- `@check at: :teardown` runs once per execution, after the last leaf and
+  before `teardown/1`, on the final state.
+
+The second argument of a check that follows steps is the command or event.
+For `at: :startup` and `at: :teardown` it is the phase atom, `:startup` or
+`:teardown`. A check fails when it returns `false` or `nil`, returns
+`{:fail, message}`, or raises (`PropertyDamage.fail!/2` raises).
+
+The next projection holds one check of each new form. The list names
+`Wallet.TopUp`, a command, and `Wallet.ToppedUp`, an event, so the check
+runs after both:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Audit do
+  # The balance the wallet reported last.
+  use PropertyDamage.Model.Projection
+
+  @impl true
+  def init, do: %{balance: 0}
+
+  @impl true
+  def apply(state, %Wallet.ToppedUp{balance: balance}), do: %{state | balance: balance}
+
+  @check every: [Wallet.TopUp, Wallet.ToppedUp]
+  def balance_not_negative(state, _command_or_event), do: state.balance >= 0
+
+  @check at: :startup
+  def starts_empty(state, :startup), do: state.balance == 0
+
+  @check at: :teardown
+  def ends_not_negative(state, :teardown), do: state.balance >= 0
+end
+
+defmodule Wallet.AuditModel do
+  # The quickstart's steps, with the audit projection added.
+  use PropertyDamage.Next.Model
+
+  def steps, do: Wallet.Model.steps()
+  def simulator, do: Wallet.Simulator
+  def command_sequence_projection, do: Wallet.Balance
+  def check_projections, do: [Wallet.Audit]
+end
+
+{:ok, _report} =
+  PropertyDamage.Next.run(model: Wallet.AuditModel, adapter: Wallet.Adapter, seed: 1)
+```
+
+A teardown check runs only when every leaf passed, so it sees the state
+after the whole plan. It fails the run with the step `:teardown`, and a
+startup check that fails does so with the step `:startup`, before any leaf
+reaches the adapter. In both, `failure.sent_assigns` is `nil`, and the
+reason is `{:check, name, message}`. The first line of
+`PropertyDamage.Next.Failure.format/1` names the place:
+
+- `Failed at startup, before the first step: ` and the reason;
+- `Failed at teardown, after the last step: ` and the reason.
+
+A failure at a step keeps `Failed at step ` and the step key. The next
+check expects an empty wallet at the end, which no top-up leaves, so it
+fails after the first plan:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Drained do
+  # Expects a wallet with no balance at the end.
+  use PropertyDamage.Model.Projection
+
+  @impl true
+  def init, do: %{balance: 0}
+
+  @impl true
+  def apply(state, %Wallet.ToppedUp{balance: balance}), do: %{state | balance: balance}
+
+  @check at: :teardown
+  def wallet_is_empty(state, :teardown) do
+    state.balance == 0 or PropertyDamage.fail!("the wallet holds #{state.balance}")
+  end
+end
+
+defmodule Wallet.DrainedModel do
+  # The quickstart's steps, with the teardown check added.
+  use PropertyDamage.Next.Model
+
+  def steps, do: Wallet.Model.steps()
+  def simulator, do: Wallet.Simulator
+  def command_sequence_projection, do: Wallet.Balance
+  def check_projections, do: [Wallet.Drained]
+end
+
+{:error, failure} =
+  PropertyDamage.Next.run(model: Wallet.DrainedModel, adapter: Wallet.Adapter, seed: 1)
+
+:teardown = failure.step
+nil = failure.sent_assigns
+
+failure |> PropertyDamage.Next.Failure.format() |> String.split("\n") |> hd() |> IO.puts()
+```
+
+The run prints the first line of the failure:
+
+```text
+Failed at teardown, after the last step: {:check, :wallet_is_empty, "the wallet holds 10"}
+```
+
+The shrink keeps a teardown failure at teardown: a plan that fails at a
+step never replaces it, and the reverse holds too. A startup failure does
+not depend on the steps, so it shrinks to a plan with no step.
+
+This engine differs from the one behind `PropertyDamage.run/1` in two
+ways. It has no pollers, so the teardown point is after the last leaf, not
+after pollers settle. It runs one target, so no teardown check runs after
+a failed execution.
+
+`@eventually` is not supported by the new engine yet: the new engine's
+state changes only when a leaf returns, and nothing else delivers events.
+A model with an `@eventually` check, or with any form not listed above,
+raises `ArgumentError` when the run loads it, naming the check.
+
 ## Stating alternatives
 
 `PropertyDamage.Next.StepSpec.rewrite/2` is the one function that gives
