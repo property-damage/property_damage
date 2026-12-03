@@ -743,10 +743,42 @@ defmodule PropertyDamage.Next.StepSpec do
   """
   @spec rewrite([member()], (t() -> t() | [alternative()]) | reach()) :: [t()]
   def rewrite(members, %Reach{fun: fun, mode: mode}) when is_list(members),
-    do: members |> normalize() |> Enum.map(&visit(&1, fun, mode))
+    do: members |> normalize() |> Enum.map(&rewrite_spec(&1, fun, mode))
 
   def rewrite(members, fun) when is_list(members) and is_function(fun, 1),
-    do: members |> normalize() |> Enum.map(&visit(&1, fun, :bare))
+    do: members |> normalize() |> Enum.map(&rewrite_spec(&1, fun, :bare))
+
+  # Each spec records one history entry per call. `fun` records its own when
+  # it returns a spec; when it returns a list, nothing was recorded, so the
+  # entry is made here: `:changed` for an expansion, `:unchanged` for a list
+  # dropped because the spec has no `parent()` alternative.
+  defp rewrite_spec(spec, fun, mode) do
+    result = visit(spec, fun, mode)
+
+    if length(result.history) == length(spec.history) do
+      mark = if bare_history(result) == bare_history(spec), do: :unchanged, else: :changed
+      %{result | history: result.history ++ [{fun, mark}]}
+    else
+      result
+    end
+  end
+
+  # The spec with the history of itself and of every entry below it cleared,
+  # so that a spec an entry's history alone differs on counts as unchanged.
+  defp bare_history(%Copy{spec: spec}), do: bare_history(spec)
+
+  defp bare_history(%__MODULE__{alternatives: alternatives} = spec) do
+    alternatives =
+      Enum.map(alternatives, fn
+        %Alternative{entries: [_ | _] = entries} = alternative ->
+          %{alternative | entries: Enum.map(entries, &bare_history/1)}
+
+        alternative ->
+          alternative
+      end)
+
+    %{spec | history: [], alternatives: alternatives}
+  end
 
   @doc false
   # Applies the function an entry holds pending, one level, and the later
