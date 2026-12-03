@@ -1,0 +1,836 @@
+# Getting started with the new engine
+
+This page is for a developer who is new to PropertyDamage and wants to
+try its new engine. It builds one small project from an empty directory.
+After it, you can write a model whose steps each run in one way, run
+it against your system, read the failure the run prints, and confirm a
+fix with a passing run.
+
+The project tests a wallet that you can top up and withdraw from. The
+wallet has a fault: it refuses a withdrawal of the whole balance. The
+test finds the fault and prints the two commands that show it. You
+then fix the wallet and test again.
+
+## Which engine is which
+
+PropertyDamage has two engines. They live side by side in the same
+library, and each has its own pages.
+
+- **Today's engine** is `PropertyDamage.run/1`. It is the released
+  engine. Its guides start at [Getting Started](getting_started.md).
+- **The new engine** is `PropertyDamage.Next`, with its entry point
+  `PropertyDamage.Next.run/1`. It is not released yet. It adds steps
+  that run in more than one way and steps that run in two interleaved
+  lanes ([Steps with alternatives](expansions.md)).
+
+This page and the pages it links to under "Where next" teach the new
+engine only. The two engines use different modules for models,
+commands and adapters, so code written for one does not run on the
+other. Both use the same simulator and projection modules,
+`PropertyDamage.Model.Simulator` and `PropertyDamage.Model.Projection`.
+
+## How a run works
+
+The diagram shows what the new engine does with one plan. A **plan** is
+the list of steps the new engine draws, from your model, for one
+execution against your system ([plan](#plan)). A **step** is one member
+of the plan, and holds one command ([step](#step)).
+
+```
+  model ── draws steps ──> plan of commands
+                               │
+              ┌────────────────┴─────────────────┐
+              v                                  v
+  simulator: predicted events      adapter: sends the command
+  (before anything runs)           to the system, returns real events
+              │                                  │
+              └──────────> comparison <──────────┘
+                    (do the events match?)
+                               │
+                               v
+               projection folds the real events
+               into a state; its checks run
+```
+
+The diagram names these parts:
+
+- The **model** lists the kinds of step a plan may hold
+  ([model](#model)). You write it, with every part below except the
+  comparison.
+- Each step holds a **command**: a struct that the adapter sends to the
+  system ([command](#command)).
+- The **simulator** predicts the events of each command before anything
+  runs ([simulator](#simulator)).
+- The **adapter** sends each command to the **system under test**, the
+  code you are testing, and returns the events it observed
+  ([adapter](#adapter), [system under test](#system-under-test)). After
+  first use, this page calls it "the system".
+- After each command, the new engine compares the real events with the
+  predicted events. A difference fails the run ([comparison](#comparison)).
+- A **projection** folds events into a state, and its **checks** test
+  that state ([projection](#projection), [check](#check)).
+
+One call of `PropertyDamage.Next.run/1` is a **run** ([run](#run)). A
+run builds and executes up to 100 plans, and stops at the first plan
+that fails.
+
+## 1. Create the project
+
+You need Elixir 1.17 or later and git. In an empty directory, clone
+PropertyDamage and create the project next to it:
+
+```bash
+git clone https://github.com/property-damage/property_damage.git
+mix new wallet
+cd wallet
+```
+
+The new engine lives in
+`property_damage/lib/property_damage/next.ex`. If your checkout lacks
+that file, check out a branch of PropertyDamage that has it.
+
+Open `mix.exs` and replace the `deps` function with:
+
+```elixir
+defp deps do
+  [
+    {:property_damage, path: "../property_damage"}
+  ]
+end
+```
+
+The path names the directory of the clone, relative to `wallet`. If you
+cloned PropertyDamage into a directory with another name, or elsewhere,
+write that path instead. Then fetch the dependencies:
+
+```bash
+mix deps.get
+```
+
+Delete `lib/wallet.ex` and `test/wallet_test.exs`. The test calls
+`Wallet.hello/0`, which this project does not define. Every module this
+page asks you to save goes under `lib/wallet/`, which Mix compiles with
+the rest of `lib/`.
+
+## 2. The wallet
+
+The system under test is a wallet that keeps a balance. A real project
+would test a system that runs elsewhere, over the network. Here the wallet is a process in
+the same project, so that the page runs on its own. Save it as
+`lib/wallet/service.ex`:
+
+<!-- pd-example: lib/wallet/service.ex -->
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Service do
+  # A wallet that keeps a balance. Fault: it refuses a withdrawal of the
+  # whole balance, because it tests `amount < balance` where `<=` is right.
+  use Agent
+
+  def start, do: Agent.start(fn -> 0 end)
+
+  def stop(wallet), do: Agent.stop(wallet)
+
+  def top_up(wallet, amount) do
+    Agent.get_and_update(wallet, fn balance -> {balance + amount, balance + amount} end)
+  end
+
+  def withdraw(wallet, amount) do
+    Agent.get_and_update(wallet, fn balance ->
+      if amount < balance do
+        {{:ok, balance - amount}, balance - amount}
+      else
+        {{:refused, balance}, balance}
+      end
+    end)
+  end
+end
+```
+
+The wallet answers each call with what happened. The model describes
+those answers as **events**: one struct per thing the system reports.
+Save the three events as `lib/wallet/events.ex`:
+
+<!-- pd-example: lib/wallet/events.ex -->
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.ToppedUp do
+  # The wallet credited a top-up and reports its new balance.
+  defstruct [:amount, :balance]
+end
+
+defmodule Wallet.Withdrawn do
+  # The wallet paid out a withdrawal and reports its new balance.
+  defstruct [:amount, :balance]
+end
+
+defmodule Wallet.Refused do
+  # The wallet refused a withdrawal and reports its unchanged balance.
+  defstruct [:amount, :balance]
+end
+```
+
+## 3. The commands
+
+A command is a struct that the adapter sends to the system. Its module,
+the **command module**, also says how to draw the command's fields.
+Save the two commands as `lib/wallet/commands.ex`:
+
+<!-- pd-example: lib/wallet/commands.ex -->
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.TopUp do
+  # A top-up of 10 to 100.
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount]
+
+  def generator(_state, fields), do: Map.merge(%{amount: integer(10..100)}, fields)
+end
+
+defmodule Wallet.Withdraw do
+  # A withdrawal of 1 up to the whole balance the model expects.
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount]
+
+  def generator(state, fields), do: Map.merge(%{amount: integer(1..state.expected)}, fields)
+end
+```
+
+`use PropertyDamage.Next.Command` makes the module a command module and
+imports the generators, such as `integer/1`. `generator/2` returns a map
+from field name to a value or a generator. Each time a plan needs the
+command, the new engine draws a value from each generator in the map and
+builds the struct. `integer(10..100)` draws an integer from 10 to 100.
+
+`generator/2` takes two arguments:
+
+- `state` is the **predicted state**: the state of the model's
+  projection after the predicted events of every earlier step
+  ([predicted state](#predicted-state)). Section 6
+  writes that projection; its state is a map with the key `:expected`,
+  the balance the model expects. A withdrawal reads it, so it never
+  draws more than the wallet should hold.
+- `fields` holds values that the model fixes for this command, with the
+  `fields:` rule of section 4. The model on this page fixes none, so
+  `fields` is `%{}`. `Map.merge/2` lets a value from `fields` replace
+  the drawn one when the model fixes it.
+
+## 4. The model and its step specs
+
+The model lists the kinds of step a plan may hold. Each kind is a
+**step spec**: a command module with the rules for drawing it
+([step spec](#step-spec)). Save the model as `lib/wallet/model.ex`:
+
+<!-- pd-example: lib/wallet/model.ex -->
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Model do
+  # Two kinds of step: a top-up, drawn three times as often as a
+  # withdrawal, and a withdrawal, drawn only when the wallet holds money.
+  use PropertyDamage.Next.Model
+
+  alias PropertyDamage.Next.StepSpec
+  alias Wallet.{TopUp, Withdraw}
+
+  def steps do
+    StepSpec.normalize([
+      {TopUp, weight: 3},
+      {Withdraw, when: fn %{state: state} -> state.expected > 0 end}
+    ])
+  end
+
+  def simulator, do: Wallet.Simulator
+  def command_sequence_projection, do: Wallet.Balance
+end
+```
+
+### `steps/0` returns step specs, not modules
+
+`steps/0` returns a list of `%PropertyDamage.Next.StepSpec{}` structs.
+`StepSpec.normalize/1` builds them from a list in which each member is a
+command module, or a command module with a keyword list of rules:
+
+```elixir
+# Two step specs with the default rules.
+StepSpec.normalize([TopUp, Withdraw])
+
+# The same two, with a weight on the top-up and a when: on the withdrawal.
+StepSpec.normalize([
+  {TopUp, weight: 3},
+  {Withdraw, when: fn %{state: state} -> state.expected > 0 end}
+])
+```
+
+A plain list of modules, `def steps, do: [TopUp, Withdraw]`, is not a
+list of step specs: the run raises `ArgumentError` when it loads the
+model. Always pass the list through `StepSpec.normalize/1`.
+
+The keyword list of a member takes these keys:
+
+| Key | What it does | Default |
+|---|---|---|
+| `weight:` | how often the step spec is drawn, relative to the others | 1 |
+| `when:` | a function that decides whether the step spec may be drawn | always |
+| `fields:` | values that replace the drawn fields of the command | none |
+| `assigns:` | values drawn for the adapter, beside the command ([assign](#assign)) | none |
+
+This page uses `weight:` and `when:`. The [step spec](#step-spec) entry
+in "Words" says where the other two are taught.
+
+### Weights
+
+A weight goes inside the member's tuple: `{TopUp, weight: 3}`. At each
+step of a plan, the new engine picks one step spec among those that may
+be drawn, at random, in proportion to their weights. `Withdraw` has the
+default weight of 1. When both step specs may be drawn, a top-up comes
+three times out of four and a withdrawal once out of four.
+
+### `when:`
+
+`when:` takes a function of one argument and returns true or false. The
+new engine calls it before each step, and draws the step spec only when
+the function returns true. The argument is a **scope**, a
+`PropertyDamage.Next.Scope` struct ([scope](#scope)). On this page you
+read only its `state` field, the predicted state, by pattern:
+`fn %{state: state} -> ... end`.
+
+`Withdraw` asks for a balance above 0. Without that rule, a plan could
+withdraw from an empty wallet, and the generator of `Wallet.Withdraw`
+would have no amount from 1 up to the balance to draw.
+
+### The rest of the model
+
+`simulator/0` names the simulator and `command_sequence_projection/0`
+names the projection that computes the predicted state. The next two
+sections write both.
+
+## 5. The simulator
+
+The simulator predicts the events of each command from the predicted
+state, before anything runs. Save it as `lib/wallet/simulator.ex`:
+
+<!-- pd-example: lib/wallet/simulator.ex -->
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Simulator do
+  # Predicts the event of each command from the state the model expects.
+  @behaviour PropertyDamage.Model.Simulator
+
+  @impl true
+  def simulate(%Wallet.TopUp{amount: amount}, state),
+    do: [%Wallet.ToppedUp{amount: amount, balance: state.expected + amount}]
+
+  def simulate(%Wallet.Withdraw{amount: amount}, state),
+    do: [%Wallet.Withdrawn{amount: amount, balance: state.expected - amount}]
+end
+```
+
+`simulate/2` receives a command and the predicted state, and returns a
+list of events: the **predicted events** of that command. The events
+the adapter returns from the system are the **real events**
+([predicted events, real events](#predicted-events-and-real-events)).
+A withdrawal never exceeds the expected balance, so the simulator
+predicts a payout every time and never predicts `Wallet.Refused`.
+
+The simulator serves twice. While the new engine draws a plan, the
+projection folds the predicted events, so each step reads the state the
+earlier steps leave. While the plan runs, the new engine compares each
+command's real events with its predicted events. This **comparison**
+fails the run when the two differ ([comparison](#comparison)).
+
+## 6. The projection and its check
+
+A projection folds events into a state, and its checks test that state.
+Save it as `lib/wallet/balance.ex`:
+
+<!-- pd-example: lib/wallet/balance.ex -->
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Balance do
+  # The balance the model expects and the balance the wallet reported last.
+  use PropertyDamage.Model.Projection
+
+  @impl true
+  def init, do: %{expected: 0, reported: 0}
+
+  @impl true
+  def apply(state, %Wallet.ToppedUp{amount: amount, balance: balance}),
+    do: %{expected: state.expected + amount, reported: balance}
+
+  def apply(state, %Wallet.Withdrawn{amount: amount, balance: balance}),
+    do: %{expected: state.expected - amount, reported: balance}
+
+  def apply(state, %Wallet.Refused{balance: balance}),
+    do: %{state | reported: balance}
+
+  @check every: Wallet.Withdraw
+  def balance_matches(state, _command) do
+    state.reported == state.expected or
+      PropertyDamage.fail!(
+        "the wallet reports #{state.reported}, the model expects #{state.expected}"
+      )
+  end
+end
+```
+
+- `init/0` returns the state before the first event: an empty wallet.
+- `apply/2` folds one event into the state. `expected` follows the
+  amounts; `reported` keeps the balance the last event reported.
+- `@check every: Wallet.Withdraw` marks the function below it as a
+  **check** that runs after each withdrawal ([check](#check)). Its first
+  argument is the projection's state, and its second the command. A
+  check fails when it returns `false` or `nil`, or when it raises, as
+  `PropertyDamage.fail!/1` does with its message.
+
+The model names this projection in `command_sequence_projection/0`, so
+it serves twice too. While the new engine draws a plan, it folds the
+predicted events, and its state is the predicted state that the
+generators and the `when:` functions read. While the plan runs, it folds
+the real events, and its checks run. Other forms of `@check`, such as
+`every: N` or `at: :teardown`, are listed in
+[The checks a run accepts](expansions.md#the-checks-a-run-accepts).
+
+## 7. The adapter
+
+The adapter sends each command to the system and returns the events it
+observed. Save it as `lib/wallet/adapter.ex`:
+
+<!-- pd-example: lib/wallet/adapter.ex -->
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Adapter do
+  # Starts a wallet for each plan and sends each command to it.
+  @behaviour PropertyDamage.Next.Adapter
+
+  @impl true
+  def setup(_config, _runtime), do: Wallet.Service.start()
+
+  @impl true
+  def execute(%Wallet.TopUp{amount: amount}, _assigns, wallet) do
+    balance = Wallet.Service.top_up(wallet, amount)
+    {:ok, [%Wallet.ToppedUp{amount: amount, balance: balance}]}
+  end
+
+  def execute(%Wallet.Withdraw{amount: amount}, _assigns, wallet) do
+    case Wallet.Service.withdraw(wallet, amount) do
+      {:ok, balance} -> {:ok, [%Wallet.Withdrawn{amount: amount, balance: balance}]}
+      {:refused, balance} -> {:ok, [%Wallet.Refused{amount: amount, balance: balance}]}
+    end
+  end
+
+  @impl true
+  def teardown(wallet), do: Wallet.Service.stop(wallet)
+end
+```
+
+For each plan, the new engine calls the three functions in this order:
+
+1. `setup/2` once, before the first command of the plan. It starts what
+   the plan needs and returns `{:ok, context}` or `{:error, reason}`.
+   Here the context is the pid of a fresh wallet, so each plan starts
+   from a balance of 0.
+2. `execute/3` once per command, with the command, its assigns and the
+   context. It returns `{:ok, events}` with the real events, or
+   `{:error, reason}`, which fails the run.
+3. `teardown/1` once, after the last command, with the context. It
+   stops what `setup/2` started.
+
+The adapter reports a refusal as an event, `Wallet.Refused`, rather
+than as `{:error, reason}`. A refusal is an answer of the system, so it
+belongs in the events that the comparison and the projection see.
+
+The first argument of `setup/2`, `config`, is the `:config` option of
+the run (`%{}` by default). The second is the **runtime**
+([runtime](#runtime)). An adapter needs the runtime only when a step
+spec sets assigns: values drawn for the adapter, which `execute/3`
+receives as its second argument. An adapter that acts on an assign
+acknowledges it from `execute/3` with
+`PropertyDamage.Next.Runtime.ack(runtime, key)`, where `runtime` is the
+value `setup/2` received and `key` is the assign's key. Such an adapter
+keeps the runtime in its context. The steps on this page set no
+assigns, so this adapter ignores the runtime and the assigns.
+[Assigns](expansions.md#assigns) teaches both.
+
+## 8. Run it
+
+Create `run.exs` in the project directory:
+
+<!-- pd-example: run.exs -->
+<!-- pd-doc-verify: runnable -->
+```elixir
+case PropertyDamage.Next.run(model: Wallet.Model, adapter: Wallet.Adapter, seed: 1) do
+  {:ok, report} -> IO.puts("#{report.plans} plans passed")
+  {:error, failure} -> IO.puts(PropertyDamage.Next.Failure.format(failure))
+end
+```
+
+`PropertyDamage.Next.run/1` takes three options you must give:
+
+- `model:` the model module;
+- `adapter:` the adapter module;
+- `seed:` an integer that fixes every random draw of the run
+  ([seed](#seed)). The same seed builds the same plans, so a failure
+  reproduces each time you run with it.
+
+The run builds up to 100 plans of up to 20 steps each. The options
+`:max_plans` and `:max_steps` change those numbers.
+
+`run/1` returns one of two results:
+
+- `{:ok, report}` when every plan passed. `report` is a
+  `%PropertyDamage.Next.Report{}`, the **run report** ([run
+  report](#run-report)). Its field `plans` counts the plans the run
+  executed, and `PropertyDamage.Next.Report.format/1` prints the whole
+  report as text.
+- `{:error, failure}` for the first plan that failed. `failure` is a
+  `%PropertyDamage.Next.Failure{}` ([failure](#failure)). Before it
+  returns, the new engine shrinks the failing plan: it looks for a
+  smaller plan that fails the same way ([shrink](#shrink-and-shrink-run)).
+  `PropertyDamage.Next.Failure.format/1` prints the shrunk plan as
+  text.
+
+Run the script:
+
+```bash
+mix run run.exs
+```
+
+The run fails, and the script prints the failure:
+
+```text
+Failed at step {0, 10} (Withdraw): {:events_differ, {0, 10}, [%Wallet.Withdrawn{amount: 10, balance: 0}], [%Wallet.Refused{amount: 10, balance: 10}]}
+Either the system under test or the simulator is wrong; PropertyDamage cannot tell which.
+Steps
+  {0, 9} %Wallet.TopUp{amount: 10}
+  {0, 10} %Wallet.Withdraw{amount: 10}
+Shrink runs: 29
+```
+
+## 9. Read the failure
+
+Read the printed failure line by line.
+
+**The first line** says where the run failed and why.
+`Failed at step {0, 10} (Withdraw)` names the failing step by its key,
+`{0, 10}`, and its command module. A **step key** is
+`{lane, slot}` ([slot and step key](#slot-and-step-key)). The lane is 0
+because a plan on this page has one lane. The **slot** is the step's
+place in the plan, counted from 1. After the colon comes the reason,
+`{:events_differ, leaf_key, predicted, real}`:
+
+- `{0, 10}` is the key of the **leaf**, the command that was sent
+  ([leaf](#leaf)). A step without alternatives sends one command, so its
+  leaf key is the step's own key.
+- `[%Wallet.Withdrawn{amount: 10, balance: 0}]` are the predicted
+  events: the simulator predicted a payout that leaves 0.
+- `[%Wallet.Refused{amount: 10, balance: 10}]` are the real events: the
+  wallet refused and kept 10.
+
+**The second line** says that the comparison found the fault, and that
+it cannot say which side is wrong. Either the wallet misbehaves or the
+simulator predicts the wrong events. Here the wallet is wrong: a wallet
+that holds 10 should pay out 10.
+
+**`Steps`** lists the shrunk plan, one step per line, each with its key
+and its command. The plan that failed first had more steps. The shrink
+removed every step it could while the plan still failed the same way,
+and lowered each amount as far as it could. Two steps remain: a top-up
+of 10, the smallest top-up, then a withdrawal of the whole balance.
+The steps kept their slots, 9 and 10, while the shrink removed the steps
+before them.
+
+**`Shrink runs: 29`** counts the plans the new engine executed while it
+shrank the failing plan, each a **shrink run**.
+
+### Which part caught the fault
+
+The comparison caught it, not the check. The new engine compares a
+command's real events with its predicted events before any check runs,
+and every event of the wallet carries the balance. So any wrong balance
+fails the comparison first, and `balance_matches` never sees it.
+
+The check still states the rule of the wallet in one place, apart from
+the simulator: the balance the wallet reports equals the balance the
+model expects. A comparison only fails when the simulator predicts the
+events that show a fault. A check tests the state, whatever the
+simulator predicts.
+
+A failure is a struct, so a script can read it as well as print it.
+`failure.step` is the key `{0, 10}`, `failure.reason` is the
+`{:events_differ, ...}` tuple, and `failure.journal` is the
+**journal** of the shrunk plan: the record of every draw of the plan,
+which replays it ([journal](#journal)).
+[Failures and replay](next_failures_and_replay.md) covers every field
+and every line `Failure.format/1` can print.
+
+## 10. Fix the wallet and run again
+
+In `lib/wallet/service.ex`, test `amount <= balance` so that the wallet
+pays out the whole balance:
+
+<!-- pd-example: lib/wallet/service.ex -->
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Service do
+  # A wallet that keeps a balance.
+  use Agent
+
+  def start, do: Agent.start(fn -> 0 end)
+
+  def stop(wallet), do: Agent.stop(wallet)
+
+  def top_up(wallet, amount) do
+    Agent.get_and_update(wallet, fn balance -> {balance + amount, balance + amount} end)
+  end
+
+  def withdraw(wallet, amount) do
+    Agent.get_and_update(wallet, fn balance ->
+      if amount <= balance do
+        {{:ok, balance - amount}, balance - amount}
+      else
+        {{:refused, balance}, balance}
+      end
+    end)
+  end
+end
+```
+
+Leave `run.exs` as it is, and run it again:
+
+```bash
+mix run run.exs
+```
+
+Every plan passes now:
+
+```text
+100 plans passed
+```
+
+A passing run is evidence for the plans it drew, not proof. Another
+seed draws other plans: change `seed: 1` to try them.
+
+## Words
+
+Each term below has its own anchor, so every page of the new engine can
+link to it.
+
+### Today's engine
+
+`PropertyDamage.run/1`, the released engine of PropertyDamage, with its
+own guides.
+
+### The new engine
+
+`PropertyDamage.Next`, an engine that is not released yet. It lives
+beside today's engine in the same library.
+
+### System under test
+
+The code you are testing, which the adapter talks to. After first use,
+a page calls it "the system".
+
+### Model
+
+The module that `use`s `PropertyDamage.Next.Model` and lists step specs
+in `steps/0`. It also names the simulator and the projection.
+
+### Step spec
+
+One member of the list `steps/0` returns, built by
+`PropertyDamage.Next.StepSpec.normalize/1`: a command module with its
+`weight:`, `when:`, `fields:` and `assigns:`. This page teaches
+`weight:` and `when:`. The documentation of
+`PropertyDamage.Next.StepSpec` describes `fields:`, and
+[Assigns](expansions.md#assigns) teaches `assigns:`.
+
+### Command
+
+A struct that the adapter sends to the system. Its module, the
+**command module**, uses `PropertyDamage.Next.Command` and defines the
+struct and a `generator/2`.
+
+### Drawn command
+
+The command the new engine generates from a step spec to draw a step:
+the step's drawn command.
+
+### Plan
+
+The list of steps the new engine draws for one execution against your
+system.
+
+### Step
+
+One member of the plan, drawn from a step spec in your model's
+`steps/0`. To draw a step, the new engine generates a command from the
+step spec: the step's drawn command.
+
+### Slot and step key
+
+A slot is a step's place in the plan, counted from 1. The step key is
+`{lane, slot}`; in a plan with one lane, the lane is 0.
+
+### Leaf
+
+A command the new engine sends to your system. A step without
+alternatives is its own one leaf. A step that picks a sequence has one
+leaf per entry, or more when an entry has a sequence of its own.
+
+### Run
+
+One call of `PropertyDamage.Next.run/1`. It builds and executes up to
+`:max_plans` plans (default 100).
+
+### Seed
+
+The integer that fixes every draw of a run. The same seed builds the
+same plans.
+
+### Predicted state
+
+The state of the model's command-sequence projection after it folds the
+predicted events of every earlier step. Generators and `when:` functions
+read it.
+
+### Simulator
+
+The module that predicts the events of each command from the predicted
+state. It implements `PropertyDamage.Model.Simulator`.
+
+### Predicted events and real events
+
+The predicted events are what the simulator predicts for a command. The
+real events are what the adapter returned for it.
+
+### Comparison
+
+The check of real events against predicted events after every leaf. A
+difference fails the run with `{:events_differ, leaf_key, predicted,
+real}`.
+
+### Projection
+
+A module that folds events into a state. It uses
+`PropertyDamage.Model.Projection`. The model's
+`command_sequence_projection/0` folds predicted events while a plan is
+drawn, which gives the predicted state, and real events while it runs.
+
+### Check
+
+A function of a projection marked with `@check`. It receives the
+projection's state and fails the run when it returns `false` or `nil`,
+or raises.
+
+### Adapter
+
+The module that sends commands to the system. It implements
+`PropertyDamage.Next.Adapter`: `setup/2` once per plan, `execute/3` once
+per leaf, `teardown/1` once at the end of the plan.
+
+### Runtime
+
+The second argument of the adapter's `setup/2`. The adapter keeps it
+for `PropertyDamage.Next.Runtime.ack/2`, whose first argument it is.
+
+### Failure
+
+The `%PropertyDamage.Next.Failure{}` of a failing run, returned as
+`{:error, failure}`. `PropertyDamage.Next.Failure.format/1` prints it.
+
+### Shrink and shrink run
+
+The shrink is the search for a smaller plan that fails the same way. A
+shrink run is one plan executed during that search.
+
+### Journal
+
+The record of every draw of a plan. A journal can be saved, loaded and
+replayed; `failure.journal` holds the shrunk plan's journal.
+
+### Replay
+
+`PropertyDamage.Next.replay/2`: execute a journal's plan once.
+
+### Run report
+
+The `%PropertyDamage.Next.Report{}` of a run and the text
+`PropertyDamage.Next.Report.format/1` prints from it. A passing run
+returns it as `{:ok, report}`; a failure carries it in its `report`
+field.
+
+### Alternative
+
+One way a step may run. `parent()` is the alternative that sends the
+drawn command as it is. A sequence is the alternative that sends a list
+of commands instead.
+
+### Sequence
+
+The alternative that sends a list of commands instead of the drawn
+command.
+
+### Entry
+
+One member of a sequence. An entry can have alternatives of its own.
+
+### Scope
+
+The one argument the new engine gives to every function in a step
+spec's `when:`, `fields:` or `shared:`: a `PropertyDamage.Next.Scope`
+struct. Its `state` field holds the predicted state (see
+[The scope](expansions.md#the-scope)).
+
+### Outcome
+
+One list of events a command may lead to. The simulator predicts one
+outcome per command, or lists several with `outcomes/1` (see
+[Several correct answers](expansions.md#several-correct-answers-outcomes-1)).
+
+### Lane
+
+With `lanes: 2`, a plan has two lanes of `:lane_steps` steps each after
+its prefix. The two lanes run interleaved. A lane step has the key
+`{1, slot}` or `{2, slot}` (see [Two lanes](expansions.md#two-lanes)).
+
+### Prefix
+
+The steps of a plan with two lanes that run first, each to completion,
+before the lanes. A prefix step keeps the key `{0, slot}`.
+
+### Schedule
+
+The order in which the leaves of the two lanes run, which the new
+engine draws into the plan. Every leaf of a lane step is a point of the
+schedule.
+
+### Yield
+
+An answer `{:yield, continuation}` from `execute/3`. It marks a place
+inside one leaf where the other lane may run; the new engine calls
+`continuation` later to finish the leaf.
+
+### Assign
+
+A value the new engine draws for your adapter rather than for the
+command's struct, for example whether to retry a request. A step spec
+sets assigns with `assigns:`. The adapter acknowledges each assign it
+acts on with `PropertyDamage.Next.Runtime.ack/2`.
+
+### Placeholder
+
+A `PropertyDamage.Next.Placeholder`: what a value the system mints, a
+field marked with `PropertyDamage.external()`, holds while the new
+engine draws the plan. When the leaf runs, the new engine replaces it
+with the value the system returned.
+
+## Where next
+
+- [Failures and replay](next_failures_and_replay.md): every section of
+  a printed failure, and how to save, load and replay its journal.
+- [Run report](next_run_report.md): what a passing run exercised.
+- [Running in ExUnit](next_exunit.md): the run inside `mix test`.
+- [Steps with alternatives](expansions.md): steps that run in more than
+  one way, outcomes and two lanes, on the same wallet.
