@@ -212,6 +212,7 @@ A value in the map can be any of these:
 |---|---|
 | `integer(1..5)` | an integer from 1 to 5 |
 | `member_of([:eur, :usd])` | one member of the list |
+| `member_of(["alice", "bob"])` | one member of the list, here a string |
 | `boolean()` | `false` or `true` |
 | `string(:alphanumeric, min_length: 1)` | a value from that StreamData generator |
 | `:eur`, `42`, `"note"` | the value as it is: nothing is drawn |
@@ -309,7 +310,9 @@ three times out of four and a withdrawal once out of four.
 
 `when:` takes a function of one argument and returns true or false. The
 new engine calls it before each step, and draws the step spec only when
-the function returns true. The argument is a **scope**, a
+the function returns true. `when:` is optional: a step spec without it
+may be drawn at every step, so a command that is valid in every state,
+such as `TopUp`, needs none. The argument is a **scope**, a
 `PropertyDamage.Next.Scope` struct ([scope](#scope)). On this page you
 read only its `state` field, the predicted state, by pattern:
 `fn %{state: state} -> ... end`.
@@ -415,7 +418,9 @@ end
   amounts; `reported` keeps the balance the last event reported.
 - `@check every: Wallet.Withdraw` marks the function below it as a
   **check** that runs after each withdrawal ([check](#check)). Its first
-  argument is the projection's state, and its second the command. A
+  argument is the projection's state, and its second the command that
+  triggered it: the command struct with its fields, such as
+  `%Wallet.Withdraw{amount: 10}`. A
   check fails when it returns `false` or `nil`, or when it raises, as
   `PropertyDamage.fail!/1` does with its message.
 
@@ -491,7 +496,10 @@ For each plan, the new engine calls the three functions in this order:
 
 The adapter reports a refusal as an event, `Wallet.Refused`, rather
 than as `{:error, reason}`. A refusal is an answer of the system, so it
-belongs in the events that the comparison and the projection see.
+belongs in the events that the comparison and the projection see. An
+answer such as "missing" or "not found" is an answer too: give it an
+event of its own, which the simulator predicts from the predicted state,
+as it would predict the refusal.
 
 The first argument of `setup/2`, `config`, is the `:config` option of
 the run (`%{}` by default). Only the adapter receives it: the model, the
