@@ -1,6 +1,6 @@
 # DR-086: The New Engine Runs Startup, Teardown and Listed Checks
 
-**Status:** Accepted. Amends DR-024 for `PropertyDamage.Next`: `@check at: :startup` and `@check at: :teardown` run in the new engine, at two points of one execution. Amends DR-079: the shrinker's rule on the place of a failure names `:startup` and `:teardown`.
+**Status:** Accepted. Amends DR-024 for `PropertyDamage.Next`: `@check at: :startup` and `@check at: :teardown` run in the new engine, at two points of one execution. Amends DR-079: the shrinker's rule on the place of a failure names `:startup` and `:teardown`. Amended by DR-088: the first line of `Failure.format/1` names the failing command of a step, and a raise prints by its message.
 **Date:** 2026-12-03
 
 ## Context

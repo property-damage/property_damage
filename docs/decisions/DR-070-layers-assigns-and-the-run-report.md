@@ -1,6 +1,6 @@
 # DR-070: Layers Transform Specs, Faults Are Assigns That Ports Acknowledge, and One Report Holds What a Run Saw
 
-**Status:** Accepted. Amended by DR-082: `transform/2`, `assign/3` and the other command-changing functions are removed; `rewrite/2` changes specs and `merge/2` sets fields and assigns. Amended by DR-085: the run report gains `outcomes`, a count per listed outcome of the compared leaves that matched it.
+**Status:** Accepted. Amended by DR-082: `transform/2`, `assign/3` and the other command-changing functions are removed; `rewrite/2` changes specs and `merge/2` sets fields and assigns. Amended by DR-085: the run report gains `outcomes`, a count per listed outcome of the compared leaves that matched it. Amended by DR-088: `Runtime.ack/2` raises `AcknowledgedWithoutRuntimeError` for a first argument that is no runtime, out of `run/1` and `replay/2`, and it is never shrunk.
 **Date:** 2026-11-23
 
 ## Context

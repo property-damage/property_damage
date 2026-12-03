@@ -1,6 +1,6 @@
 defmodule PropertyDamage.Next.Failure do
   @moduledoc """
-  A failed run: which plan failed, at which step, and why.
+  A failed run: which plan failed, at which step and command, and why.
 
   `plan_number` counts the run's plans from 1 and `seed` is the seed of the
   plan that failed first. `plan` and `journal` are the final plan as run
@@ -13,6 +13,16 @@ defmodule PropertyDamage.Next.Failure do
   or `{:events_differ, leaf_key, predicted, real}`. A step fails at its
   first failing leaf (see `PropertyDamage.Next.Step`), and `step` names the
   step either way.
+
+  `leaf` is the key of the command that was sent when the run failed, so a
+  step with several commands says which one. For a step with leaves it is
+  the failing leaf's key, `{{0, 5}, 1}` for the second command of step
+  `{0, 5}`. For a step without leaves, and for a step whose one leaf is its
+  own command (a node that picked `parent()`), it is the step's key. For a
+  failure at `:startup` or `:teardown` it is that atom, like `step`. It is
+  `nil` for a failing setup and for a failure with no plan. A leaf inside a
+  lane has the key of the lane leaf. `original` keeps its shape and holds no
+  leaf. After a shrink, `leaf` is the failing command of the shrunk plan.
 
   `step` is `:startup` when a `@check at: :startup` check failed, after the
   adapter's setup and before the first step ran, and `:teardown` when a
@@ -74,12 +84,15 @@ defmodule PropertyDamage.Next.Failure do
   `format/1` renders a failure as text.
   """
 
+  alias PropertyDamage.Next.{Schedule, Skip, Step}
+
   defstruct [
     :plan_number,
     :seed,
     :plan,
     :journal,
     :step,
+    :leaf,
     :reason,
     :original,
     :report,
@@ -108,6 +121,7 @@ defmodule PropertyDamage.Next.Failure do
           report: PropertyDamage.Next.Report.t() | nil,
           withdrawn: [map()],
           step: term(),
+          leaf: term(),
           reason: reason(),
           shrink_runs: non_neg_integer(),
           shrink_dropped: non_neg_integer(),
@@ -127,11 +141,20 @@ defmodule PropertyDamage.Next.Failure do
   @doc """
   Renders `failure` as text: the same lines for the same failure.
 
-  The first line names the failing step and the reason. For a failure at
+  The first line names the failing command and the reason. For a failure at
   startup it is `Failed at startup, before the first step: ` and the reason,
   and for a failure at teardown `Failed at teardown, after the last step: `
-  and the reason; any other failure starts `Failed at step `, the step and
-  the reason. For a difference
+  and the reason. For a failing command of a plan step it names the command
+  by the last segment of its module name: `Failed at step <step>
+  (<Command>): ` and the reason when the command is the step's own, and
+  `Failed at leaf <leaf> of step <step> (<Command>): ` and the reason when
+  the step has several commands and another one failed. A failing setup,
+  which has no step, keeps `Failed at step nil: ` and the reason. The reason
+  is the inspected term, except that a raise prints by its message on one
+  line (each line of the message trimmed, empty lines dropped, the rest
+  joined by a space): `raised KeyError: key :id not found in: %{}`.
+  `reason` keeps the exception.
+  For a difference
   of events, the next line says: "Either the system under test or the
   simulator is wrong; PD cannot tell which." When PD sent the failing leaf
   assigns, that line is followed by "PD sent the leaf these assigns:", one
@@ -146,18 +169,43 @@ defmodule PropertyDamage.Next.Failure do
   parallel lanes ran at the same time, that PropertyDamage tried each of
   the `n` orders in which they could have taken effect and that none
   explains the real events, and naming the order the predicted events
-  come from; then that order's leaf keys. Then
-  comes one line per step of the final plan, its key and
-  its drawn command. Below a step with
+  come from; then that order's leaf keys. Then comes the block of lane
+  commands described below, for a plan with two lanes. Then comes one line
+  per step of the final plan, its key and its drawn command. Below a step with
   leaves, one line per leaf in the order they run, indented further, gives
   the leaf's key and its command as generation drew it, placeholders
   included. Then come the shrink runs.
   When the run budget ended the shrink, a last line says so and names the
   option that sets the budget, `max_shrink_runs`. A failure with no plan
   to blame renders its reason alone.
+
+  A plan whose two lanes both hold a step gets a block that lists the lane
+  commands in the order PropertyDamage sent them, since the step list hides
+  how the lanes interleaved: `Commands of the two lanes (the two sequences
+  of commands PropertyDamage runs in parallel), in the order PropertyDamage
+  sent them:`, then one line per command, `  lane <n> <key> <Command>`.
+  The block comes from the plan's schedule alone, in the order the schedule
+  gives, and stops at the failing command, whose line ends with `  <- failed
+  here`. A command skipped because it uses a value an earlier command of its
+  lane did not create keeps its place and ends with `  (not sent: it uses a
+  value that an earlier command of its lane did not create)`. A failure at
+  teardown lists every lane command and marks none. A failure at startup, at
+  setup or at a command of the prefix prints no block. When more than 50
+  lines would print, the block prints `  ... <n> earlier commands left
+  out`, then the 20 lines before the failing command and its own line. When
+  `orders` is set, a line after the header says the commands overlapped,
+  how many orders could have explained the real events, and that the list
+  shows the order PropertyDamage sent them in.
+
+  The block has two weak spots, and the failure holds nothing more to
+  repair them. With yields, a command of the other lane whose call began
+  while the failing command was open is not listed, because the list stops
+  at the failing command and the failure does not record which later
+  commands had already begun. A command skipped from the real
+  events after an overlap, not from the prediction, is not marked.
   """
   @spec format(t()) :: String.t()
-  def format(%__MODULE__{plan: nil} = failure), do: "Failed: #{inspect(failure.reason)}\n"
+  def format(%__MODULE__{plan: nil} = failure), do: "Failed: #{reason_text(failure.reason)}\n"
 
   def format(%__MODULE__{} = failure) do
     steps =
@@ -169,18 +217,62 @@ defmodule PropertyDamage.Next.Failure do
     ([first_line(failure)] ++
        difference(failure) ++
        orders(failure.orders) ++
+       run_order(failure) ++
        ["Steps"] ++ steps ++ ["Shrink runs: #{failure.shrink_runs}"] ++ notice(failure))
     |> Enum.map_join(&(&1 <> "\n"))
   end
 
   defp first_line(%__MODULE__{step: :startup, reason: reason}),
-    do: "Failed at startup, before the first step: #{inspect(reason)}"
+    do: "Failed at startup, before the first step: #{reason_text(reason)}"
 
   defp first_line(%__MODULE__{step: :teardown, reason: reason}),
-    do: "Failed at teardown, after the last step: #{inspect(reason)}"
+    do: "Failed at teardown, after the last step: #{reason_text(reason)}"
 
-  defp first_line(%__MODULE__{step: step, reason: reason}),
-    do: "Failed at step #{inspect(step)}: #{inspect(reason)}"
+  defp first_line(%__MODULE__{step: step, leaf: leaf, reason: reason} = failure) do
+    case short(failure.plan, leaf) do
+      nil ->
+        "Failed at step #{inspect(step)}: #{reason_text(reason)}"
+
+      short when leaf == step ->
+        "Failed at step #{inspect(step)} (#{short}): #{reason_text(reason)}"
+
+      short ->
+        "Failed at leaf #{inspect(leaf)} of step #{inspect(step)} (#{short}): " <>
+          reason_text(reason)
+    end
+  end
+
+  # A raise prints by its message, since the exception struct is unreadable
+  # in a line; every other reason prints as the term.
+  defp reason_text({:raise, exception}) when is_exception(exception),
+    do: "raised #{inspect(exception.__struct__)}: #{one_line(Exception.message(exception))}"
+
+  defp reason_text(reason), do: inspect(reason)
+
+  # A message that spans lines (a `KeyError` on Elixir 1.20 does) prints on
+  # one line: each line trimmed, empty lines dropped, the rest joined by a
+  # space.
+  defp one_line(message) do
+    message
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join(" ")
+  end
+
+  # The last segment of the module of the command sent under `key`: a leaf
+  # of a step, or a step without leaves as its own leaf. `nil` when the plan
+  # sent none under that key.
+  defp short(_plan, nil), do: nil
+
+  defp short(plan, key) do
+    Enum.find_value(plan.steps, fn step ->
+      Enum.find_value(Schedule.leaves(step), &(&1.key == key and short_name(&1.command)))
+    end)
+  end
+
+  defp short_name(command),
+    do: command.__struct__ |> Module.split() |> List.last()
 
   # A difference of events says that PD cannot tell which side is wrong,
   # and lists the assigns the leaf was sent, since data that reaches the
@@ -240,6 +332,66 @@ defmodule PropertyDamage.Next.Failure do
 
   defp count_text(1), do: "1 order"
   defp count_text(count), do: "#{count} orders"
+
+  @block_header "Commands of the two lanes (the two sequences of commands PropertyDamage " <>
+                  "runs in parallel), in the order PropertyDamage sent them:"
+
+  @not_sent "  (not sent: it uses a value that an earlier command of its lane did not create)"
+
+  # The lane commands in the order the plan's schedule gives, up to the
+  # failing one. The step list shows the lanes one after the other, so this
+  # block is where a reader sees how they interleaved.
+  defp run_order(%__MODULE__{plan: %{schedule: schedule}} = failure) when schedule != %{} do
+    plan = failure.plan
+    yields = if plan.journal.lanes, do: plan.journal.lanes.yields, else: 0
+    lane = fn n -> Enum.filter(plan.steps, &match?(%Step{key: {^n, _slot}}, &1)) end
+    order = Schedule.order(lane.(1), lane.(2), schedule, yields)
+
+    lines =
+      Enum.map(order, fn %{leaf: leaf} ->
+        text = "  lane #{Skip.lane(leaf.key)} #{inspect(leaf.key)} #{short_name(leaf.command)}"
+        {leaf.key, if(Map.has_key?(plan.predicted, leaf.key), do: text, else: text <> @not_sent)}
+      end)
+
+    case listed(lines, failure.leaf, failure.step) do
+      nil -> []
+      shown -> [@block_header] ++ overlap(failure.orders) ++ bounded(shown)
+    end
+  end
+
+  defp run_order(_failure), do: []
+
+  # The lines up to the failing one, which ends with the marker; every line
+  # for a failure at teardown; `nil` for a failure outside the lanes.
+  defp listed(lines, _leaf, :teardown), do: Enum.map(lines, &elem(&1, 1))
+
+  defp listed(lines, leaf, _step) do
+    case Enum.find_index(lines, &(elem(&1, 0) == leaf)) do
+      nil ->
+        nil
+
+      index ->
+        {before, [{_key, failing}]} = lines |> Enum.take(index + 1) |> Enum.split(index)
+        Enum.map(before, &elem(&1, 1)) ++ [failing <> "  <- failed here"]
+    end
+  end
+
+  defp bounded(lines) when length(lines) > 50 do
+    left_out = length(lines) - 21
+    ["  ... #{left_out} earlier commands left out" | Enum.drop(lines, left_out)]
+  end
+
+  defp bounded(lines), do: lines
+
+  defp overlap(nil), do: []
+
+  defp overlap(%{count: count}) do
+    [
+      "These commands overlapped, so #{count_text(count)} of them could have explained the " <>
+        "real events; the list shows the order PropertyDamage sent them in. A command whose " <>
+        "call began while the failing command was still running may be missing from the list."
+    ]
+  end
 
   defp notice(%__MODULE__{shrink_ended: :cap, shrink_runs: runs}),
     do: ["Shrinking stopped at #{runs} runs (max_shrink_runs). The plan may shrink further."]

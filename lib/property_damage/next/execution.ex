@@ -107,7 +107,8 @@ defmodule PropertyDamage.Next.Execution do
   # The execution stops at the first leaf that fails: the adapter answers
   # `{:error, reason}`, raises, exits or throws, its events differ from the
   # prediction, a check fails, or a value cannot be made concrete. The
-  # failure names the leaf's step. A step the other lane left open is
+  # failure names the leaf's step, and the execution's answer names the leaf
+  # (see `ran`). A step the other lane left open is
   # dropped then, and its continuation is never called.
 
   require Logger
@@ -117,6 +118,7 @@ defmodule PropertyDamage.Next.Execution do
   alias PropertyDamage.Next.{
     AcknowledgedIgnoredAssignError,
     AcknowledgedUnsetAssignError,
+    AcknowledgedWithoutRuntimeError,
     AssignCounts,
     Checks,
     Placeholder,
@@ -165,7 +167,11 @@ defmodule PropertyDamage.Next.Execution do
   from 1, or `nil` when they matched none. `skipped` lists the command
   module of each lane leaf skipped, in run order. `orders` is `nil` unless
   lane leaves overlapped and no order explained a leaf: then the number of
-  orders tried at that leaf and the order its prediction came from.
+  orders tried at that leaf and the order its prediction came from. `leaf`
+  is the key of the command that was sent when the execution failed: the
+  failing leaf's key (a step without leaves is its own leaf, so the step's
+  key), `:startup` or `:teardown` for a failing lifecycle check, and `nil`
+  for a passing execution and for a failing setup.
   `cost` gives, per compared lane leaf in run order, the orders tried and
   the orders left standing, and the calls made to the `:predict` function.
   """
@@ -174,6 +180,7 @@ defmodule PropertyDamage.Next.Execution do
           outcomes: [%{command: module(), listed: [[module()]], index: pos_integer() | nil}],
           skipped: [module()],
           orders: %{count: pos_integer(), order: [term()]} | nil,
+          leaf: term(),
           cost: %{
             standing: [non_neg_integer()],
             considered: [pos_integer()],
@@ -228,6 +235,7 @@ defmodule PropertyDamage.Next.Execution do
       outcomes: run |> Map.get(:taken, []) |> Enum.reverse(),
       skipped: run |> Map.get(:skipped, []) |> Enum.reverse(),
       orders: Map.get(run, :orders),
+      leaf: Map.get(run, :leaf),
       cost: %{
         standing: Enum.reverse(cost.standing),
         considered: Enum.reverse(cost.considered),
@@ -246,12 +254,12 @@ defmodule PropertyDamage.Next.Execution do
         with {:ok, run} <- execute(open(plan, adapter, context, checks, opts)) do
           case Checks.phase(run.checks, :teardown) do
             {:ok, _checks} -> {:ok, run}
-            {:error, reason} -> {:error, :teardown, reason, nil, run}
+            {:error, reason} -> {:error, :teardown, reason, nil, %{run | leaf: :teardown}}
           end
         end
 
       {:error, reason} ->
-        {:error, :startup, reason, nil, %{plan: plan}}
+        {:error, :startup, reason, nil, %{plan: plan, leaf: :startup}}
     end
   end
 
@@ -296,6 +304,7 @@ defmodule PropertyDamage.Next.Execution do
       lanes: nil,
       skipped: [],
       orders: nil,
+      leaf: nil,
       cost: %{standing: [], considered: [], simulated: 0}
     }
   end
@@ -364,7 +373,7 @@ defmodule PropertyDamage.Next.Execution do
     case drive(start(leaf, step, run), run) do
       {:ok, %{rebuilt: nil} = run} -> prefix(rest, run)
       {:ok, %{rebuilt: left} = run} -> prefix(left, %{run | rebuilt: nil})
-      {:error, key, reason} -> {:error, key, reason, nil, run}
+      {:error, key, reason} -> {:error, key, reason, nil, %{run | leaf: leaf.key}}
       {:error, _step, _reason, _sent, _run} = failed -> failed
     end
   end
@@ -500,7 +509,8 @@ defmodule PropertyDamage.Next.Execution do
 
     case answer do
       {:open, %{step: step, point: point}} when point > yields + 1 ->
-        {:error, step, {:raise, too_many_yields(run.adapter, yields)}, nil, run}
+        {:error, step, {:raise, too_many_yields(run.adapter, yields)}, nil,
+         %{run | leaf: leaf.leaf.key}}
 
       {:open, open} ->
         interleave(put_in(run.lanes.open[lane], {leaf, open}))
@@ -512,7 +522,7 @@ defmodule PropertyDamage.Next.Execution do
         with {:ok, run} <- complete(open, events, run), do: interleave(run)
 
       {:error, key, reason} ->
-        {:error, key, reason, nil, run}
+        {:error, key, reason, nil, %{run | leaf: leaf.leaf.key}}
     end
   end
 
@@ -602,7 +612,11 @@ defmodule PropertyDamage.Next.Execution do
     end
   rescue
     # Misuse of an acknowledgment is not a failure of the system under test.
-    exception in [AcknowledgedUnsetAssignError, AcknowledgedIgnoredAssignError] ->
+    exception in [
+      AcknowledgedUnsetAssignError,
+      AcknowledgedIgnoredAssignError,
+      AcknowledgedWithoutRuntimeError
+    ] ->
       reraise exception, __STACKTRACE__
 
     exception ->
@@ -638,7 +652,7 @@ defmodule PropertyDamage.Next.Execution do
 
     case result do
       {:ok, run} -> {:ok, run}
-      {:error, step, reason, run} -> {:error, step, reason, assigns, run}
+      {:error, step, reason, run} -> {:error, step, reason, assigns, %{run | leaf: key}}
     end
   end
 
