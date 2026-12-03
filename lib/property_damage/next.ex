@@ -244,7 +244,9 @@ defmodule PropertyDamage.Next do
   model's check projections and its command-sequence projection fold the
   events the adapter returned, and their checks run with the leaf's
   command; a projection named in both roles folds and checks once. A
-  failing leaf fails the run at its step.
+  failing leaf fails the run at its step, and the failure names the
+  command that was sent: its `leaf` key and, in the printed text, the
+  command's module (see `PropertyDamage.Next.Failure`).
 
   Two checks bound each execution: `@check at: :startup` checks run once
   after the adapter's setup and before the first leaf, on the projections'
@@ -430,10 +432,13 @@ defmodule PropertyDamage.Next do
     * `:dependent_stream_data` - `:warn` (default) or `:raise`, as for
       `plan/3`
 
-  An adapter that acknowledges an assign its step did not set raises
-  `PropertyDamage.Next.AcknowledgedUnsetAssignError` out of this function;
-  like the ignored case, it is misuse of PD and is neither a failure nor
-  shrunk.
+  Three misuses of `PropertyDamage.Next.Runtime.ack/2` raise out of this
+  function, and none is a failure or shrunk:
+  `PropertyDamage.Next.AcknowledgedUnsetAssignError` for an assign the
+  step did not set, `PropertyDamage.Next.AcknowledgedIgnoredAssignError`
+  for an assign the target ignores, and
+  `PropertyDamage.Next.AcknowledgedWithoutRuntimeError` for a first
+  argument that is not the runtime `setup/2` received.
 
   Raises `ArgumentError`, before the first plan, when the model's check
   projections or its command-sequence projection declare a check form this
@@ -533,7 +538,8 @@ defmodule PropertyDamage.Next do
             step: step,
             reason: reason,
             sent: sent,
-            orders: ran.orders
+            orders: ran.orders,
+            leaf: ran.leaf
           }
 
           {:halt, {found, seen}}
@@ -689,7 +695,7 @@ defmodule PropertyDamage.Next do
     slot = {__MODULE__, :warned, make_ref()}
     sent_slot = {__MODULE__, :sent, make_ref()}
     Process.put(slot, {warned, 0})
-    Process.put(sent_slot, %{plan_id(found.plan) => {found.sent, found.orders}})
+    Process.put(sent_slot, %{plan_id(found.plan) => {found.sent, found.orders, found.leaf}})
 
     build = fn journal ->
       {plan, drawn} = build_counting(build, journal, slot)
@@ -703,7 +709,7 @@ defmodule PropertyDamage.Next do
         {:error, step, reason, sent, ran} ->
           sent_slot
           |> Process.get()
-          |> Map.put(plan_id(ran.plan), {sent, ran.orders})
+          |> Map.put(plan_id(ran.plan), {sent, ran.orders, ran.leaf})
           |> then(&Process.put(sent_slot, &1))
 
           {:error, step, reason, ran.plan}
@@ -715,8 +721,11 @@ defmodule PropertyDamage.Next do
 
     try do
       {final, runs, ended} = Shrinker.search(found, build, execute, max_shrink_runs)
-      {sent, orders} = Map.get(Process.get(sent_slot), plan_id(final.plan), {nil, nil})
-      final = Map.merge(final, %{sent: sent, orders: orders})
+
+      {sent, orders, leaf} =
+        Map.get(Process.get(sent_slot), plan_id(final.plan), {nil, nil, nil})
+
+      final = Map.merge(final, %{sent: sent, orders: orders, leaf: leaf})
       {warned, dropped} = Process.get(slot)
       {final, runs, ended, dropped, warned}
     after
@@ -798,7 +807,10 @@ defmodule PropertyDamage.Next do
   have taken effect in, and it skips the same lane leaves the run skipped,
   writing nothing new in the journal. So a journal saved from a failure with
   `{:events_differ, leaf_key, predicted, real}` replays to that failure
-  against a system that answers the same way.
+  against a system that answers the same way. A failure `replay/2` returns
+  holds the `leaf` that failed, as `run/1`'s does, and the three misuses of
+  `PropertyDamage.Next.Runtime.ack/2` that raise out of `run/1` raise out
+  of `replay/2` too.
   """
   @spec replay(Journal.t() | binary(), keyword()) ::
           {:ok, %{plans: 1, kept: [map()], journal: Journal.t()}} | {:error, Failure.t()}
@@ -831,7 +843,15 @@ defmodule PropertyDamage.Next do
         {:ok, %{plans: 1, kept: warn(ran.plan.kept, kept), journal: ran.plan.journal}}
 
       {:error, step, reason, sent, ran} ->
-        found = %{plan: ran.plan, step: step, reason: reason, sent: sent, orders: ran.orders}
+        found = %{
+          plan: ran.plan,
+          step: step,
+          reason: reason,
+          sent: sent,
+          orders: ran.orders,
+          leaf: ran.leaf
+        }
+
         {:error, %{failure(found, 1, found, 0, 0) | kept: warn(ran.plan.kept, kept)}}
     end
   end
@@ -905,6 +925,7 @@ defmodule PropertyDamage.Next do
       journal: final.plan.journal,
       withdrawn: final.plan.withdrawn,
       step: final.step,
+      leaf: final.leaf,
       reason: final.reason,
       sent_assigns: final.sent,
       orders: final.orders,

@@ -222,7 +222,8 @@ mix run run.exs
 The run fails, and PD prints the shrunk plan:
 
 ```text
-Failed at step {0, 5}: {:check, :balance_matches, "the wallet reports 0, the model expects 1"}
+Failed at leaf {{0, 5}, 0} of step {0, 5} (TopUp): {:events_differ, {{0, 5}, 0}, [%Wallet.ToppedUp{amount: 1, balance: 1}], [%Wallet.ToppedUp{amount: 1, balance: 0}]}
+Either the system under test or the simulator is wrong; PD cannot tell which.
 Steps
   {0, 5} %Wallet.TopUp{amount: 10}
     {{0, 5}, 0} %Wallet.TopUp{amount: 1}
@@ -232,16 +233,24 @@ Shrink runs: 8
 
 ### 4. Read the failure
 
-- The first line names the step that failed, `{0, 5}`, and the reason:
-  the check `balance_matches` failed with its message.
+- The first line names the command that was sent when the run failed:
+  the leaf `{{0, 5}, 0}` of step `{0, 5}`, a `TopUp`. After the colon comes
+  the reason: the events the wallet returned differ from the events the
+  simulator predicted for that leaf, a balance of 0 where the simulator
+  predicted 1.
+- The second line says that PropertyDamage cannot tell whether the wallet
+  or the simulator is wrong.
 - Under `Steps` is the shrunk plan. It holds one step, a top-up of 10.
   `{0, 5}` is the step's key: lane 0 (the plan has one lane) and slot 5.
   The step kept its slot while the shrink removed the steps before it.
 - The two indented lines are the step's leaves. The step picked the
   sequence, so PD sent a top-up of 1, then a top-up of 9. The wallet did
-  not credit the top-up of 1, so the check failed after that leaf.
+  not credit the top-up of 1, so the run failed at that leaf.
 - `Shrink runs: 8` is the number of plans PD ran while it shrank the
   failing plan to this one.
+- A raise inside the adapter prints by its message on one line (a message
+  that spans lines is joined by spaces), for example `raised KeyError: key
+  :id not found in: %{}`, and `failure.reason` keeps the exception.
 
 The shrunk plan is the smallest the model can build that still fails. A
 top-up is at least 10. The split's first part is at least 1, and the
@@ -387,7 +396,11 @@ reason is `{:check, name, message}`. The first line of
 - `Failed at startup, before the first step: ` and the reason;
 - `Failed at teardown, after the last step: ` and the reason.
 
-A failure at a step keeps `Failed at step ` and the step key. The next
+A failure at a command of a step names the command by the last segment of
+its module name: `Failed at step <step> (<Command>): ` and the reason when
+the command is the step's own, and `Failed at leaf <leaf> of step <step>
+(<Command>): ` and the reason when another command of a step with several
+commands failed. The next
 check expects an empty wallet at the end, which no top-up leaves, so it
 fails after the first plan:
 
@@ -650,6 +663,211 @@ When the simulator predicts a `Declined` event for the authorization,
 entry keeps its `when:` as the entry's gate. A `parent()` entry has no
 gate.
 
+The gate travels with the spec. Here is one spec, `capture`, with a gate
+that states when a capture is valid: it holds while the last authorization
+the model predicted was granted. The author uses the spec as a step and as
+entry 2 of the sequence a payment runs as. The sequence is an
+authorization, then the capture:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Gate.Authorized do
+  defstruct [:amount]
+end
+
+defmodule Gate.Declined do
+  defstruct [:amount]
+end
+
+defmodule Gate.Captured do
+  defstruct [:amount]
+end
+
+defmodule Gate.Refunded do
+  defstruct [:amount]
+end
+
+defmodule Gate.Pay do
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount]
+
+  def generator(_state, fields), do: Map.merge(%{amount: integer(1..20)}, fields)
+end
+
+defmodule Gate.Authorize do
+  # `decline` says whether the service declines the authorization.
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount, :decline]
+
+  def generator(_state, fields), do: Map.merge(%{decline: boolean()}, fields)
+end
+
+defmodule Gate.Capture do
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount]
+
+  def generator(_state, fields), do: Map.merge(%{amount: integer(1..20)}, fields)
+end
+
+defmodule Gate.Refund do
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount]
+
+  def generator(_state, fields), do: Map.merge(%{amount: integer(1..5)}, fields)
+end
+
+defmodule Gate.RefundAll do
+  use PropertyDamage.Next.Command
+
+  defstruct []
+end
+
+defmodule Gate.Books do
+  # `authorized` is 1 while the last authorization predicted was granted and
+  # 0 once one was declined; `refunds` counts the refunds predicted.
+  use PropertyDamage.Model.Projection
+
+  @impl true
+  def init, do: %{authorized: 0, refunds: 0}
+
+  @impl true
+  def apply(state, %Gate.Authorized{}), do: %{state | authorized: 1}
+  def apply(state, %Gate.Declined{}), do: %{state | authorized: 0}
+  def apply(state, %Gate.Refunded{}), do: %{state | refunds: state.refunds + 1}
+  def apply(state, _event), do: state
+end
+
+defmodule Gate.Simulator do
+  @behaviour PropertyDamage.Model.Simulator
+
+  @impl true
+  def simulate(%Gate.Pay{amount: amount}, _state), do: [%Gate.Authorized{amount: amount}]
+
+  def simulate(%Gate.Authorize{decline: true, amount: amount}, _state),
+    do: [%Gate.Declined{amount: amount}]
+
+  def simulate(%Gate.Authorize{amount: amount}, _state), do: [%Gate.Authorized{amount: amount}]
+  def simulate(%Gate.Capture{amount: amount}, _state), do: [%Gate.Captured{amount: amount}]
+  def simulate(%Gate.Refund{amount: amount}, _state), do: [%Gate.Refunded{amount: amount}]
+  def simulate(%Gate.RefundAll{}, _state), do: []
+end
+
+defmodule Gate.AuthorizeModel do
+  # `capture` is one spec, used as a step and as entry 2 of the sequence a
+  # payment runs as. Its gate holds while the last authorization predicted
+  # was granted.
+  use PropertyDamage.Next.Model
+
+  import PropertyDamage.Next.StepSpec, only: [parent: 0, once: 1]
+
+  alias PropertyDamage.Next.StepSpec
+
+  def capture, do: {Gate.Capture, when: fn %{state: state} -> state.authorized > 0 end}
+
+  def steps, do: StepSpec.rewrite([Gate.Pay, capture()], once(&pay_in_two/1))
+
+  defp pay_in_two(%StepSpec{command: Gate.Pay}),
+    do: [
+      parent(),
+      [{Gate.Authorize, fields: fn %{parent: pay} -> %{amount: pay.amount} end}, capture()]
+    ]
+
+  defp pay_in_two(spec), do: spec
+
+  def simulator, do: Gate.Simulator
+  def command_sequence_projection, do: Gate.Books
+end
+```
+
+Entry 2 is sent when the model predicts that entry 1 authorized. When the
+model predicts a decline, the state still says no authorization is held,
+the gate fails, and PropertyDamage sends no capture of that payment. The reused gate
+does what the author would have written by hand. Over 40 seeds, the model
+draws sequences with and without a capture:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+# Pay sequences by whether a capture follows the authorization.
+sequences =
+  for seed <- 1..40,
+      %{path: {1, [_authorize | rest]}} <-
+        PropertyDamage.Next.plan(Gate.AuthorizeModel, seed, max_steps: 8).steps,
+      do: rest != []
+
+IO.inspect(Enum.frequencies(sequences))
+```
+
+```text
+%{false: 50, true: 52}
+```
+
+Fifty sequences hold no capture, because their authorization was declined,
+and 52 hold one.
+
+A gate can serve two purposes. The gate of `capture` says when the command
+is valid. Another gate shapes the plan: it limits how often a step is
+picked. Reused as an entry, a limiting gate can withhold part of a
+sequence. Here `refund` is picked while fewer than 3 refunds are
+predicted, and it is also both entries of the sequence a `RefundAll` runs
+as:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Gate.RefundModel do
+  # `refund` is one spec, used as a step and as both entries of the sequence
+  # a `RefundAll` runs as. Its gate holds while fewer than 3 refunds are
+  # predicted.
+  use PropertyDamage.Next.Model
+
+  import PropertyDamage.Next.StepSpec, only: [parent: 0, once: 1]
+
+  alias PropertyDamage.Next.StepSpec
+
+  def refund, do: {Gate.Refund, when: fn %{state: state} -> state.refunds < 3 end}
+
+  def steps, do: StepSpec.rewrite([Gate.RefundAll, refund()], once(&refund_all/1))
+
+  defp refund_all(%StepSpec{command: Gate.RefundAll}), do: [parent(), [refund(), refund()]]
+  defp refund_all(spec), do: spec
+
+  def simulator, do: Gate.Simulator
+  def command_sequence_projection, do: Gate.Books
+end
+
+# RefundAll sequences by the number of refunds they send.
+refunds =
+  for seed <- 1..40,
+      %{path: {1, commands}} <-
+        PropertyDamage.Next.plan(Gate.RefundModel, seed, max_steps: 8).steps,
+      do: length(commands)
+
+IO.inspect(Enum.frequencies(refunds))
+```
+
+```text
+%{0 => 100, 1 => 12, 2 => 25}
+```
+
+A `RefundAll` drawn with 2 refunds predicted sends one refund where its
+author meant two. Entry 1 asks the gate on a state with 2 refunds and is
+sent. Entry 2 asks it on the state after entry 1, with 3 refunds, and is
+withheld. The 12 sequences of one refund are those. With fewer than 2
+refunds predicted, the sequence sends two (25 of them), and with 3 or more
+it sends none (100). The plan is valid and the run passes, because the
+simulator predicts one refund and the system makes one. Only a count of
+the commands sent shows the effect.
+
+A spec's own `when:` is asked wherever the spec is used. As a step, it is
+asked on the state before the step. As an entry of a sequence, it is asked
+on the state after the earlier entries of the same sequence, as the
+earlier entries predict it. If a gate states when a command is valid, that
+is the rule you want. If it limits how often the command is picked, write
+the entry without it, or with a gate of its own.
+
 ### Names of any term
 
 `as:` takes any term, and `nil` means no name. A model that builds a
@@ -733,6 +951,14 @@ An assign whose value is `nil` or `false` counts as not set. The adapter
 must not acknowledge it: `ack/2` raises
 `PropertyDamage.Next.AcknowledgedUnsetAssignError` for a key that is
 absent, `nil` or `false`.
+
+The first argument must be that handle. `ack/2` raises
+`PropertyDamage.Next.AcknowledgedWithoutRuntimeError` for any other first
+argument, such as the adapter's own context, whatever the key. Like the
+other two errors, it is a misuse of PropertyDamage and not a failure of the
+system:
+`PropertyDamage.Next.run/1` and `PropertyDamage.Next.replay/2` raise it,
+and a run does not shrink it.
 
 An adapter that never acts on an assign lists its key in the
 `:ignored_assigns` option of `PropertyDamage.Next.run/1`. PD refuses a
@@ -1063,7 +1289,7 @@ IO.puts(PropertyDamage.Next.Failure.format(failure))
 The run fails, although no check names the fault:
 
 ```text
-Failed at step {0, 5}: {:events_differ, {{0, 5}, 0}, [%Wallet.ToppedUp{amount: 1, balance: 1}], [%Wallet.ToppedUp{amount: 1, balance: 0}]}
+Failed at leaf {{0, 5}, 0} of step {0, 5} (TopUp): {:events_differ, {{0, 5}, 0}, [%Wallet.ToppedUp{amount: 1, balance: 1}], [%Wallet.ToppedUp{amount: 1, balance: 0}]}
 Either the system under test or the simulator is wrong; PD cannot tell which.
 Steps
   {0, 5} %Wallet.TopUp{amount: 10}
@@ -1072,8 +1298,8 @@ Steps
 Shrink runs: 8
 ```
 
-The first line names the leaf `{{0, 5}, 0}`, the events the simulator
-predicted for it, and the events the adapter returned. The second line is
+The first line names the leaf `{{0, 5}, 0}` and its command, the events the
+simulator predicted for it, and the events the adapter returned. The second line is
 the message of the next section.
 
 ### The message
@@ -1435,7 +1661,7 @@ IO.puts(PropertyDamage.Next.Failure.format(failure))
 ```
 
 ```text
-Failed at step {0, 4}: {:events_differ, {{0, 4}, 0}, [%Card.Authorized{amount: 7}], [%Card.Declined{amount: 7}]}
+Failed at leaf {{0, 4}, 0} of step {0, 4} (Authorize): {:events_differ, {{0, 4}, 0}, [%Card.Authorized{amount: 7}], [%Card.Declined{amount: 7}]}
 Either the system under test or the simulator is wrong; PD cannot tell which.
 Steps
   {0, 4} %Card.Pay{amount: 7, card: :valid}
@@ -1838,8 +2064,11 @@ IO.puts(PropertyDamage.Next.Failure.format(failure))
 The shop is correct, and the run fails:
 
 ```text
-Failed at step {2, 1}: {:events_differ, {2, 1}, [%Shop.Refunded{amount: 80}], [%Shop.Refused{amount: 80}]}
+Failed at step {2, 1} (Refund): {:events_differ, {2, 1}, [%Shop.Refunded{amount: 80}], [%Shop.Refused{amount: 80}]}
 Either the system under test or the simulator is wrong; PD cannot tell which.
+Commands of the two lanes (the two sequences of commands PropertyDamage runs in parallel), in the order PropertyDamage sent them:
+  lane 1 {1, 1} Refund
+  lane 2 {2, 1} Refund  <- failed here
 Steps
   {1, 1} %Shop.Refund{amount: 80}
   {2, 1} %Shop.Refund{amount: 80}
@@ -1848,8 +2077,10 @@ Shrink runs: 6
 
 The refund of lane 1 ran first and left 20. The refund of lane 2 then
 asked for 80 with 20 left, so the shop refused it, while the simulator
-predicted it booked. The fix is a simulator that reads what is left in
-the state it is given:
+predicted it booked. The lines under "Commands of the two lanes" show that
+order: they list the commands of both lanes in the order PropertyDamage
+sent them, and mark the command that failed. The fix is a simulator that
+reads what is left in the state it is given:
 
 <!-- pd-doc-verify: runnable -->
 ```elixir
@@ -1876,6 +2107,181 @@ end
 
 IO.puts("#{report.plans} plan passed")
 ```
+
+### Which command failed, and in what order
+
+A step with several commands can fail at any one of them, and the other
+lane may run between two of them. A failure shows both. The next bank
+pays in two commands, an authorization and then a capture. It also lets a
+release of everything it holds run. The simulator predicts every capture
+booked. A release between a payment's two commands leaves nothing to
+capture:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Bank.Authorized do
+  defstruct [:amount]
+end
+
+defmodule Bank.Captured do
+  defstruct [:amount]
+end
+
+defmodule Bank.Released do
+  defstruct []
+end
+
+defmodule Bank.Pay do
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount]
+
+  def generator(_state, fields), do: Map.merge(%{amount: integer(1..20)}, fields)
+end
+
+defmodule Bank.Authorize do
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount]
+end
+
+defmodule Bank.Capture do
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount]
+end
+
+defmodule Bank.Release do
+  use PropertyDamage.Next.Command
+
+  defstruct []
+end
+
+defmodule Bank.Seen do
+  # The model's one projection: it counts the commands answered.
+  use PropertyDamage.Model.Projection
+
+  @impl true
+  def init, do: %{answered: 0}
+
+  @impl true
+  def apply(state, _event), do: %{state | answered: state.answered + 1}
+end
+
+defmodule Bank.Simulator do
+  @behaviour PropertyDamage.Model.Simulator
+
+  @impl true
+  def simulate(%Bank.Pay{amount: amount}, _state), do: [%Bank.Captured{amount: amount}]
+  def simulate(%Bank.Authorize{amount: amount}, _state), do: [%Bank.Authorized{amount: amount}]
+  def simulate(%Bank.Capture{amount: amount}, _state), do: [%Bank.Captured{amount: amount}]
+  def simulate(%Bank.Release{}, _state), do: [%Bank.Released{}]
+end
+
+defmodule Bank.Model do
+  use PropertyDamage.Next.Model
+
+  import PropertyDamage.Next.StepSpec, only: [parent: 0, once: 1]
+
+  alias PropertyDamage.Next.StepSpec
+
+  def steps, do: StepSpec.rewrite([Bank.Pay, Bank.Release], once(&pay_in_two/1))
+
+  defp pay_in_two(%StepSpec{command: Bank.Pay}),
+    do: [
+      parent(),
+      [
+        {Bank.Authorize, fields: fn %{parent: pay} -> %{amount: pay.amount} end},
+        {Bank.Capture, fields: fn %{parent: pay} -> %{amount: pay.amount} end}
+      ]
+    ]
+
+  defp pay_in_two(spec), do: spec
+
+  def simulator, do: Bank.Simulator
+  def command_sequence_projection, do: Bank.Seen
+end
+
+defmodule Bank.Adapter do
+  # A bank that holds what it authorizes, captures only what it holds, and
+  # lets a release drop everything it holds.
+  @behaviour PropertyDamage.Next.Adapter
+
+  @impl true
+  def setup(_config, _runtime), do: Agent.start(fn -> 0 end)
+
+  @impl true
+  def execute(%Bank.Pay{amount: amount}, _assigns, _bank),
+    do: {:ok, [%Bank.Captured{amount: amount}]}
+
+  def execute(%Bank.Authorize{amount: amount}, _assigns, bank) do
+    Agent.update(bank, &(&1 + amount))
+    {:ok, [%Bank.Authorized{amount: amount}]}
+  end
+
+  def execute(%Bank.Capture{amount: amount}, _assigns, bank) do
+    Agent.get_and_update(bank, fn
+      held when amount <= held -> {{:ok, [%Bank.Captured{amount: amount}]}, held - amount}
+      held -> {{:error, :nothing_held}, held}
+    end)
+  end
+
+  def execute(%Bank.Release{}, _assigns, bank) do
+    Agent.update(bank, fn _held -> 0 end)
+    {:ok, [%Bank.Released{}]}
+  end
+
+  @impl true
+  def teardown(bank), do: Agent.stop(bank)
+end
+
+bank_run =
+  PropertyDamage.Next.run(
+    model: Bank.Model,
+    adapter: Bank.Adapter,
+    seed: 1,
+    max_steps: 0,
+    lanes: 2,
+    lane_steps: 2
+  )
+
+{:error, bank_failure} = bank_run
+
+IO.puts(PropertyDamage.Next.Failure.format(bank_failure))
+```
+
+The run fails:
+
+```text
+Failed at leaf {{1, 1}, 1} of step {1, 1} (Capture): {:adapter_error, :nothing_held}
+Commands of the two lanes (the two sequences of commands PropertyDamage runs in parallel), in the order PropertyDamage sent them:
+  lane 1 {{1, 1}, 0} Authorize
+  lane 2 {2, 2} Release
+  lane 1 {{1, 1}, 1} Capture  <- failed here
+Steps
+  {1, 1} %Bank.Pay{amount: 1}
+    {{1, 1}, 0} %Bank.Authorize{amount: 1}
+    {{1, 1}, 1} %Bank.Capture{amount: 1}
+  {2, 2} %Bank.Release{}
+Shrink runs: 17
+```
+
+The first line names the command that failed, a `Capture`, by its key
+`{{1, 1}, 1}`: the second command of step `{1, 1}`. `failure.leaf` holds
+that key. The step list under `Steps` shows lane 1's step and then lane
+2's, so it hides that the release ran between the payment's two commands.
+The list under "Commands of the two lanes" shows it: one line per command
+of both lanes, in the order PropertyDamage sent them, with the lane and the
+key, up to the failing command. A command the plan skipped because it uses
+a value an earlier command of its lane did not create keeps its place and
+ends with `(not sent: ...)`. A failure at teardown lists every command and
+marks none. A failure at startup, at setup or at a command of the prefix
+prints no list. A list of more than 50 lines prints `... <n> earlier
+commands left out`, then the 20 lines before the failing command and its
+own line.
+
+The list comes from the failure's plan and its schedule alone, and
+`failure.leaf` marks the failing command.
 
 ### Overlapping leaves
 
@@ -1959,10 +2365,14 @@ The correct shop passes every plan, whichever refund took effect first.
 The racing shop fails:
 
 ```text
-Failed at step {2, 1}: {:events_differ, {2, 1}, [%Shop.Refused{amount: 80}], [%Shop.Refunded{amount: 80}]}
+Failed at step {2, 1} (Refund): {:events_differ, {2, 1}, [%Shop.Refused{amount: 80}], [%Shop.Refunded{amount: 80}]}
 Either the system under test or the simulator is wrong; PD cannot tell which.
 Commands of the two lanes, the two sequences of commands PropertyDamage runs in parallel, ran at the same time: one started before another finished. So PropertyDamage tried each order in which they could have taken effect, 2 orders at this command, and none of them explains the real events the system returned. The predicted events above come from the first of those orders, which explains every other command that had answered:
   {1, 1}, {2, 1}
+Commands of the two lanes (the two sequences of commands PropertyDamage runs in parallel), in the order PropertyDamage sent them:
+These commands overlapped, so 2 orders of them could have explained the real events; the list shows the order PropertyDamage sent them in. A command whose call began while the failing command was still running may be missing from the list.
+  lane 1 {1, 1} Refund
+  lane 2 {2, 1} Refund  <- failed here
 Steps
   {1, 1} %Shop.Refund{amount: 80}
   {2, 1} %Shop.Refund{amount: 80}
@@ -1975,7 +2385,11 @@ system under test or the simulator is wrong", the failure says that the
 lanes overlapped, how many orders PropertyDamage tried at the failing
 command, and the order the predicted events come from. `failure.orders`
 holds the same two facts as `%{count: count, order: keys}`; it is `nil`
-for every other failure.
+for every other failure. The list of lane commands that follows adds a line
+right after its header: it says how many orders could have explained the
+real events, and that the list shows the order PropertyDamage sent the
+commands in. A command whose call began while the failing command was
+still running may be missing from the list (see "Limits").
 
 Each overlap multiplies the orders, and each order standing costs one
 simulator call per later leaf. Keep `:yields` small and the lanes short.
@@ -2070,9 +2484,12 @@ These are the limits of steps with alternatives as built:
 - **A gate inside a lane reads its own lane.** It is asked once, on the
   lane-alone state, and not again in the order the leaves run (see "A
   gate inside a lane").
-- **The failure names the step.** A failure other than `:events_differ`
-  (a failed check, an adapter error, a raise) names the failing step, not
-  the leaf. The printed failure lists the step's leaves below it.
+- **The list of lane commands has two weak spots.** With yields, a command
+  of the other lane whose call began while the failing command was open is
+  not listed: the list stops at the failing command, and the failure does
+  not record which later commands had already begun. A command
+  skipped from the real events after an overlap, not from the prediction,
+  is not marked as not sent.
 - **The printed leaves are the drawn commands.** `Failure.format/1`
   prints each leaf as generation drew it, placeholders included, not the
   concrete command PD sent. A step that picked `parent()` prints one leaf

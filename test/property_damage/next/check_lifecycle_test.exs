@@ -366,12 +366,12 @@ defmodule PropertyDamage.Next.CheckLifecycleTest do
       assert Failure.format(failure) =~ "\nSteps\n"
     end
 
-    test "control: a failure at a step keeps its first line" do
+    test "control: a failure at a step names the step and the command" do
       assert {:error, %Failure{step: step} = failure} = T.run(F.StepOnlyModel, 1)
       assert match?({_lane, _slot}, step)
 
       assert first_line(failure) ==
-               "Failed at step #{inspect(step)}: #{inspect(failure.reason)}"
+               "Failed at step #{inspect(step)} (Credit): #{inspect(failure.reason)}"
     end
   end
 end

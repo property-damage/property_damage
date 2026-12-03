@@ -9,6 +9,7 @@ defmodule PropertyDamage.Next.Runtime do
   alias PropertyDamage.Next.{
     AcknowledgedIgnoredAssignError,
     AcknowledgedUnsetAssignError,
+    AcknowledgedWithoutRuntimeError,
     AssignCounts
   }
 
@@ -46,6 +47,9 @@ defmodule PropertyDamage.Next.Runtime do
   """
   @spec ack(t(), atom()) :: :ok
   def ack(%__MODULE__{}, key) when is_atom(key), do: do_ack(key)
+
+  def ack(value, key) when not is_struct(value, __MODULE__),
+    do: raise(AcknowledgedWithoutRuntimeError, value: value, key: key)
 
   defp do_ack(key) do
     case find_running() do
