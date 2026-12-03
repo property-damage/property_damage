@@ -182,9 +182,9 @@ defmodule PropertyDamage.Next.ValueOrderTest do
                run(Shrink.FiveModel, fn _, _ -> true end, seed: 1, shrink: false)
     end
 
-    test "the default budget is 100 shrink runs" do
+    test "the default budget is 500 shrink runs" do
       # Each candidate passes unless every value is stored, so the shrink
-      # bisects for a long time; without a cap it runs past 100.
+      # bisects for a long time; some seeds need more than 100 runs.
       fails? = fn %Five{} = five, _ -> rem(five.a + five.b + five.c + five.d + five.e, 7) == 0 end
 
       failures =
@@ -192,8 +192,8 @@ defmodule PropertyDamage.Next.ValueOrderTest do
             {:error, %Failure{} = failure} <- [run(Shrink.FiveModel, fails?, seed: seed)],
             do: failure
 
-      assert Enum.all?(failures, &(&1.shrink_runs <= 100))
-      assert Enum.any?(failures, &(&1.shrink_ended == :cap and &1.shrink_runs == 100))
+      assert Enum.all?(failures, &(&1.shrink_runs <= 500))
+      assert Enum.any?(failures, &(&1.shrink_ended == :done and &1.shrink_runs > 100))
     end
   end
 end
