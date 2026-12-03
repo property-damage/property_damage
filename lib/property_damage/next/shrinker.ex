@@ -140,7 +140,11 @@ defmodule PropertyDamage.Next.Shrinker do
   # candidates are edits of the journal as run and keep its recorded
   # outcomes. The shrinker never edits an outcome entry: one that a later
   # edit makes stale is corrected by the execution, which takes the outcome
-  # the system answers.
+  # the system answers. An edit can leave a leaf fewer listed outcomes than
+  # its entry records; the `build` function the caller gives rebuilds such
+  # a candidate with the first outcome and drops the entry, rather than
+  # raising `ModelChangedError` as a plan built from a caller's journal
+  # does, so the candidate is executed and judged as any other.
   #
   # Every execution after the plan that first failed counts as a shrink
   # run, the last one included, and there are at most `max_runs` of them.

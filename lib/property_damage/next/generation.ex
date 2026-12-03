@@ -95,9 +95,11 @@ defmodule PropertyDamage.Next.Generation do
   # A simulator may return `outcomes/1` for a command, listing several
   # outcomes, each a list of events. The leaf assumes the outcome the journal
   # records under `{leaf, :outcome}`, a positive integer counted from 1 in
-  # the listed order, and the first when it records none or records an
-  # index outside the listing; only an index above 1 is written back. The
-  # assumed outcome is the leaf's prediction, so the state, a later entry's
+  # the listed order, and the first when it records none; only an index
+  # above 1 is written back. A recorded index outside the outcomes listed
+  # now raises `ModelChangedError`, except in a rebuild and for a lane leaf
+  # (see `assumed/4`). The assumed outcome is the leaf's prediction, so the
+  # state, a later entry's
   # `predicted` scope, its gates and the later draws all follow it; the
   # plan's `outcomes` holds every listed outcome, for execution to compare
   # the real events with the others. Each outcome is checked where
@@ -115,6 +117,7 @@ defmodule PropertyDamage.Next.Generation do
     Gen,
     GeneratorCheck,
     Journal,
+    ModelChangedError,
     Outcomes,
     Placeholder,
     Plan,
@@ -152,6 +155,7 @@ defmodule PropertyDamage.Next.Generation do
       withdrawn: [],
       drawn: [],
       mode: Keyword.get(opts, :dependent_stream_data, :warn),
+      stale_outcomes: Keyword.get(opts, :stale_outcomes, :raise),
       kept: [],
       eligible: MapSet.new(),
       predicted: %{},
@@ -521,21 +525,22 @@ defmodule PropertyDamage.Next.Generation do
   # The simulator's prediction for the leaf `key`: a plain list is one
   # outcome; an `outcomes/1` value lists several, and the leaf assumes the
   # one the journal records under `{key, :outcome}`, the first when it
-  # records none. A recorded index outside the listing, which an edited
-  # journal can hold, assumes the first and is not written back. An index
-  # above 1 is written back, so the rebuilt journal keeps it.
+  # records none. An index above 1 is written back, so the rebuilt journal
+  # keeps it. For a recorded index outside the outcomes listed now, see
+  # `assumed/4`.
   defp predict(command, key, acc) do
     {events, nullable, acc} =
       case acc.simulator.simulate(command, acc.state) do
         %Outcomes{listed: listed} ->
           listed = listed!(listed, command, key)
-          index = assumed(acc.journal, key, length(listed))
+          index = assumed(acc, key, command, length(listed))
           %{events: events, nullable: nullable} = Enum.at(listed, index - 1)
           acc = if index > 1, do: put_entry(acc, {key, :outcome}, index), else: acc
           {events, nullable, %{acc | outcomes: Map.put(acc.outcomes, key, listed)}}
 
         predicted ->
           plain!(predicted, command)
+          assumed(acc, key, command, 1)
           %{events: events, nullable: nullable} = marked(predicted, key)
           {events, nullable, acc}
       end
@@ -567,12 +572,43 @@ defmodule PropertyDamage.Next.Generation do
     %{events: events, nullable: nullable}
   end
 
-  defp assumed(journal, key, count) do
-    case Map.get(journal.entries, {key, :outcome}) do
+  # The index of the outcome the leaf `key` assumes, among the `count` its
+  # simulator lists now (1 for a plain list). A recorded index outside them
+  # means the model changed since the journal was written, and a plan built
+  # from a journal the caller gives raises `ModelChangedError` for a leaf
+  # outside the lanes. Two cases assume the first instead, and the rebuilt
+  # journal drops the entry:
+  #
+  #   * a rebuild with `stale_outcomes: :first`, which the shrinker and an
+  #     execution's rebuild ask for: an edit of another value, or another
+  #     outcome taken by an earlier leaf, can leave a later leaf with fewer
+  #     outcomes than the journal recorded for it;
+  #   * a lane leaf: its recorded index counts the outcomes listed in the
+  #     order of the lane leaves that explained the real events, which may
+  #     be neither the lane-alone order nor the order the plan predicts in,
+  #     so neither listing generation makes bounds it.
+  defp assumed(acc, key, command, count) do
+    case Map.get(acc.journal.entries, {key, :outcome}) do
+      nil -> 1
       index when is_integer(index) and index >= 1 and index <= count -> index
-      _none_or_outside -> 1
+      recorded -> outside(acc, key, command, recorded, count)
     end
   end
+
+  defp outside(%{stale_outcomes: :raise} = acc, key, command, recorded, count) do
+    if Skip.lane(key) == @prefix do
+      raise ModelChangedError,
+        model: acc.model,
+        leaf: key,
+        command: command.__struct__,
+        recorded: recorded,
+        listed: count
+    end
+
+    1
+  end
+
+  defp outside(_acc, _key, _command, _recorded, _count), do: 1
 
   defp listed!([_ | _] = listed, command, key) do
     module = command.__struct__
@@ -773,12 +809,15 @@ defmodule PropertyDamage.Next.Generation do
   # --- The command
 
   defp draw_command(%StepSpec{command: module} = spec, key, scope, acc) do
-    {generated, written} =
+    # The fields the step writes, as `generator/2` receives them, and the
+    # part a `fields:` function returned. What a map wrote is the same for
+    # every draw, so nothing in it depends on another draw.
+    {generated, computed} =
       if takes_no_fields?(module) do
         {module.generator(acc.state), %{}}
       else
-        written = step_fields(spec, scope)
-        {module.generator(acc.state, written), written}
+        {written, computed} = StepSpec.written_fields(spec.fields, scope, module)
+        {module.generator(acc.state, written), computed}
       end
 
     {fields, plain} =
@@ -786,7 +825,7 @@ defmodule PropertyDamage.Next.Generation do
       |> field_map!(module)
       |> check_fields!(module)
 
-    fields = mark_computed(fields, plain, computed_fields(spec, written), spec)
+    fields = mark_computed(fields, plain, computed, spec)
 
     # A plain value is the field's value as it is: it draws nothing.
     {drawn, acc} =
@@ -808,20 +847,6 @@ defmodule PropertyDamage.Next.Generation do
 
   defp takes_no_fields?(module),
     do: Code.ensure_loaded?(module) and function_exported?(module, :generator, 1)
-
-  # The fields a step writes, as `generator/2` receives them: the map, or
-  # what the function returns, each key a field of the struct.
-  defp step_fields(%StepSpec{fields: nil}, _scope), do: %{}
-
-  defp step_fields(%StepSpec{fields: fields, command: module}, scope) do
-    values = if is_function(fields, 1), do: fields.(scope), else: fields
-    StepSpec.field_keys!(values, module)
-  end
-
-  # What a `fields:` function returned. A `fields:` map is written once for
-  # every draw, so nothing in it depends on another draw.
-  defp computed_fields(%StepSpec{fields: fields}, written) when is_function(fields), do: written
-  defp computed_fields(%StepSpec{}, _written), do: %{}
 
   # A `fields:` function reads the scope, so a generator it returned may
   # depend on other draws of the step, as one a from/2 function returns

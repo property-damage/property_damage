@@ -116,6 +116,18 @@ defmodule PropertyDamage.Next do
   from 1, rebuilds the rest of the plan from that journal and goes on with
   the next leaf; no leaf is sent twice (see `run/1`).
 
+  A journal that records, for a leaf outside the lanes, an index outside
+  the outcomes the simulator now lists for that leaf (a plain list being
+  one outcome) was written on another model: `plan/3` and `replay/2`
+  raise `PropertyDamage.Next.ModelChangedError` for it, naming the leaf,
+  the recorded index and the number listed. A rebuild during a run or a
+  shrink reads such an index as the first outcome instead and drops it
+  from the journal, since an earlier leaf's outcome or the shrinker's edit
+  of another value can leave a leaf fewer outcomes. A lane leaf's index
+  counts the outcomes listed in the order of the lane leaves that
+  explained the real events, which the plan does not hold, so it is read
+  as the first outcome when it is out of range.
+
   Generation raises `ArgumentError`, naming the command module, for an
   empty list, for an element that is not a list, for two outcomes equal as
   predictions, and for an `outcomes/1` value inside the returned list
@@ -132,7 +144,9 @@ defmodule PropertyDamage.Next do
   From a journal, generation runs again against its entries: a stored value
   that still fits is kept, and a stored pick that is no longer offered
   withdraws its slot. A journal recorded on a different spec list raises
-  `PropertyDamage.Next.ModelChangedError`.
+  `PropertyDamage.Next.ModelChangedError`, and so does a journal that
+  records, for a leaf outside the lanes, an outcome index outside the
+  outcomes the simulator now lists for it (see `outcomes/1`).
 
   A journal records the number of slots its plan had, and a plan rebuilt
   from it has that many slots.
@@ -577,7 +591,10 @@ defmodule PropertyDamage.Next do
 
   defp finish({found, seen}, ctx) when is_map(found) do
     base = report(seen, ctx)
-    build = &trace(ctx.model, ctx.specs, &1, ctx.plan_opts)
+    # A candidate's edit can leave a leaf fewer listed outcomes than the
+    # journal records for it: the rebuild assumes the first and drops the
+    # entry rather than raise (see `plan/3`).
+    build = &trace(ctx.model, ctx.specs, &1, rebuild_opts(ctx.plan_opts))
 
     {final, runs, ended, dropped, warned} =
       if ctx.shrink do
@@ -744,8 +761,9 @@ defmodule PropertyDamage.Next do
 
   The plan is built as `plan/3` rebuilds it, so a journal saved from a
   failure gives back the failing plan. A journal recorded on a different
-  spec list raises `PropertyDamage.Next.ModelChangedError` before the
-  adapter is called. Returns `{:ok, %{plans: 1, kept: kept, journal:
+  spec list, or one that records an outcome index the simulator no longer
+  lists (see `outcomes/1`), raises `PropertyDamage.Next.ModelChangedError`
+  before the adapter is called. Returns `{:ok, %{plans: 1, kept: kept, journal:
   journal}}` or `{:error, %PropertyDamage.Next.Failure{}}` with
   `plan_number` 1. `kept` in either lists the plan's kept sites, as for
   `run/1`.
@@ -825,10 +843,14 @@ defmodule PropertyDamage.Next do
   defp execution_opts(model, specs, ignored, plan_opts) do
     [
       ignored: ignored,
-      rebuild: &build(model, specs, &1, plan_opts),
+      rebuild: &build(model, specs, &1, rebuild_opts(plan_opts)),
       predict: &Generation.predict_leaf(model, &1, &2, &3)
     ]
   end
+
+  # The options of a rebuild from a journal the engine wrote: a shrink
+  # candidate, or the journal as run after a leaf took another outcome.
+  defp rebuild_opts(plan_opts), do: Keyword.put(plan_opts, :stale_outcomes, :first)
 
   # The `:ignored_assigns` option: a list of keys, each set by some spec.
   defp ignored!(keys, specs) do

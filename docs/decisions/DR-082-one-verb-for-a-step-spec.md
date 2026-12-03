@@ -1,6 +1,6 @@
 # DR-082: One Verb Sets the Fields and Assigns of a Step Spec
 
-**Status:** Accepted. Amends DR-070 and DR-076.
+**Status:** Accepted. Amends DR-070 and DR-076. Amended by DR-087: `merge/2` composes `fields:`, each side resolved (a map as it is, a function called with the scope) and the later keys winning.
 **Date:** 2026-12-02
 
 ## Context

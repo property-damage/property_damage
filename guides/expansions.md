@@ -877,6 +877,50 @@ end
   PropertyDamage.Next.run(model: Wallet.RetryModel, adapter: Wallet.RetryAdapter, seed: 1)
 ```
 
+`merge/2` composes `fields:` with the value a spec already has, so a later
+function can add a field without losing the fields an earlier one set.
+The rule: PropertyDamage resolves each side, a map as it is and a function
+by calling it with the scope, and merges the later side over the earlier
+one. The later side wins a key both name, and the earlier keys the later
+side does not name stay. Two maps merge into one map at once. When either
+side is a function, the spec holds a function of the scope that resolves
+and merges both sides at each draw. The next example merges a map over a
+function and calls the result with a scope:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Wallet.Transfer do
+  # A transfer of an amount, with a note.
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount, :note]
+
+  def generator(_state, fields),
+    do: Map.merge(%{amount: integer(10..100), note: member_of([:rent, :gift])}, fields)
+end
+
+alias PropertyDamage.Next.{Scope, StepSpec}
+
+[spec] = StepSpec.normalize([Wallet.Transfer])
+
+merged =
+  spec
+  |> StepSpec.merge(fields: fn %Scope{state: state} -> %{amount: state.expected, note: :rent} end)
+  |> StepSpec.merge(fields: %{note: :gift})
+
+scope = %Scope{state: %{expected: 40}, parent: nil, shared: %{}, predicted: %{}}
+
+%{amount: 40, note: :gift} = merged.fields.(scope)
+IO.inspect(merged.fields.(scope))
+```
+
+The function sets the amount from the state and the note to `:rent`; the
+map sets the note to `:gift`. The merged value prints:
+
+```text
+%{amount: 40, note: :gift}
+```
+
 ## What generation does with alternatives
 
 PD builds a plan before it runs anything. For a step whose spec has
@@ -947,8 +991,9 @@ value the system returned.
 
 A model finds only the faults its checks catch, unless PD also compares
 each leaf's real events with the events the simulator predicted for it.
-PD does this on every run, for every leaf outside lanes. There is no
-option to turn it off. PD compares, in order:
+PropertyDamage does this on every run, for every leaf, the leaves
+inside lanes included (see "Two lanes"). There is no option to turn it
+off. PropertyDamage compares, in order:
 
 1. the number of events;
 2. the module of the event at each position;
@@ -1235,7 +1280,6 @@ place of `maybe_external()`, the same system fails at the invite.
 
 What the comparison does not do:
 
-- It compares nothing inside lanes (see "Two lanes").
 - It does not know a field your simulator cannot know, such as a
   timestamp or a counter, so such a field differs on every leaf. Mark
   it `external()`, or `maybe_external()` if the system may answer `nil`:
@@ -1523,6 +1567,36 @@ The journal of seed 3 records no outcome: every leaf assumes outcome 1.
 The service declined the authorization `{{0, 1}, 0}`, so the journal as
 run records outcome 2 for it.
 
+A recorded outcome is an index into the outcomes the simulator lists. If
+you change the simulator so that it lists fewer outcomes for a leaf than
+the index a saved journal records, PropertyDamage cannot tell which
+outcome the journal meant. `plan/3` and `replay/2` then raise
+`PropertyDamage.Next.ModelChangedError` for a leaf outside the lanes,
+before anything runs. The next example records outcome 5 for the
+authorization, which lists 2:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+plan = PropertyDamage.Next.plan(Card.ListingModel, 3)
+edited = Map.put(plan.journal.entries, {{{0, 1}, 0}, :outcome}, 5)
+
+try do
+  PropertyDamage.Next.plan(Card.ListingModel, %{plan.journal | entries: edited})
+rescue
+  error in PropertyDamage.Next.ModelChangedError -> IO.puts(Exception.message(error))
+end
+```
+
+```text
+the model changed: the journal records that the command Card.Authorize at {{0, 1}, 0} took outcome 5, but the simulator of Card.ListingModel now lists 2 outcomes for it. PropertyDamage finds a recorded outcome by its place in that list, so it cannot tell which outcome the journal meant, and it does not build a plan from this journal
+```
+
+A shrink and a rebuild during a run never raise this error. They read
+such an index as the first outcome and drop it from the journal: the
+shrinker's edit of another value, or another outcome an earlier leaf
+took, can leave a later leaf fewer outcomes than its journal entry
+records.
+
 ### The report's `Outcomes` section
 
 The run report counts, for each listed outcome of each command, how many
@@ -1557,23 +1631,6 @@ outcome.
   needs a decline at 21. Most values the shrink tries below 21 are not
   multiples of 7, so the service authorizes them and the failure goes
   away. The shrunk plan may keep 21.
-- **No outcomes inside lanes.** A plan with two lanes of a model whose
-  simulator returns `outcomes/1` raises `ArgumentError` when generation
-  meets that return. The plans of the run built before that point have
-  already run. The message reads:
-
-<!-- pd-doc-verify: runnable -->
-```elixir
-try do
-  PropertyDamage.Next.plan(Card.ListingModel, 1, lanes: 2)
-rescue
-  error in ArgumentError -> IO.puts(Exception.message(error))
-end
-```
-
-```text
-Card.ListingModel lists outcomes (the simulator returned outcomes/1 for Card.Authorize), and outcomes inside lanes are not supported yet; run it with one lane.
-```
 
 ## How the shrink reduces an expanded failure
 
@@ -1668,23 +1725,323 @@ plan = PropertyDamage.Next.plan(Wallet.Model, 1, max_steps: 2, lanes: 2)
 [{0, _}, {0, _}, {1, _}, {1, _}, {1, _}, {2, _}, {2, _}, {2, _}] = Enum.map(plan.steps, & &1.key)
 ```
 
-PD predicts each lane as if the other lane did not run, from the state
-after the prefix. A lane step can therefore use a value of the prefix or
-of an earlier step of its own lane, never one of the other lane. While the
-plan runs, the projections fold each leaf's real events when the leaf
-completes, so the leaves of the two lanes fold in the order they
-complete. A check should state a bound that holds whatever the order,
-rather than compare a step with its own lane's prediction.
-
-The comparison covers the leaves of the prefix and nothing inside the
-lanes, because each lane's prediction ignores the other lane. For the
-same reason, a `nil` answer for a field marked `external()` inside a lane
-is not judged yet: it passes, and a later command that picks the value is
-sent `nil`.
-
 In a plan with two lanes, the shrink may also remove a lane-1 step and
 give its schedule position to the next step of lane 1, so that step runs
 where the removed one ran.
+
+### Prediction in order
+
+PropertyDamage draws each lane's commands from that lane's own predicted
+state, as if the other lane did not run. A lane step can therefore use a
+value of the prefix or of an earlier step of its own lane, never one of
+the other lane.
+
+Once the schedule is drawn, PropertyDamage predicts the lane leaves again,
+in the order they run, starting from the predicted state after the
+prefix. Without yields, a leaf runs whole at its point of the schedule, so
+the order is the order of those points; a leaf that yields can let the
+other lane run inside it (see "Overlapping leaves"). This second prediction draws
+nothing: the commands stay as each lane drew them, and only the predicted
+events change. A lane leaf's prediction therefore reads the state that
+the other lane's earlier leaves left.
+
+While the plan runs, each lane leaf is compared with that prediction, by
+the rules of "The comparison": the strict rule for placeholders and the
+`nil` rules of `external()` and `maybe_external()` hold inside lanes as
+they do outside. The projections fold each leaf's real events when the
+leaf completes, so the checks see the leaves of the two lanes in the order
+they complete.
+
+### What a model owes
+
+Since a lane leaf is predicted after the other lane's earlier leaves, the
+simulator must predict every command in every state the other lane can
+produce. A simulator that predicts well for one lane alone can fail a
+correct system.
+
+The next shop holds a payment of 100 that its two lanes refund. Each lane
+refunds 80, which a lane alone can always do. The simulator predicts
+every refund booked, without looking at what is left:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Shop.Refunded do
+  defstruct [:amount]
+end
+
+defmodule Shop.Refused do
+  defstruct [:amount]
+end
+
+defmodule Shop.Refund do
+  use PropertyDamage.Next.Command
+
+  defstruct [:amount]
+
+  def generator(_state, fields), do: Map.merge(%{amount: integer(1..100)}, fields)
+end
+
+defmodule Shop.Left do
+  # What is left of the payment.
+  use PropertyDamage.Model.Projection
+
+  @impl true
+  def init, do: %{left: 100}
+
+  @impl true
+  def apply(state, %Shop.Refunded{amount: amount}), do: %{left: state.left - amount}
+  def apply(state, _event), do: state
+end
+
+defmodule Shop.BookingSimulator do
+  # Predicts every refund booked.
+  @behaviour PropertyDamage.Model.Simulator
+
+  @impl true
+  def simulate(%Shop.Refund{amount: amount}, _state), do: [%Shop.Refunded{amount: amount}]
+end
+
+defmodule Shop.BookingModel do
+  use PropertyDamage.Next.Model
+
+  def steps, do: PropertyDamage.Next.StepSpec.normalize([{Shop.Refund, fields: %{amount: 80}}])
+  def simulator, do: Shop.BookingSimulator
+  def command_sequence_projection, do: Shop.Left
+end
+
+defmodule Shop.Adapter do
+  # A shop that books a refund when enough is left, and refuses it otherwise.
+  @behaviour PropertyDamage.Next.Adapter
+
+  @impl true
+  def setup(_config, _runtime), do: Agent.start(fn -> 100 end)
+
+  @impl true
+  def execute(%Shop.Refund{amount: amount}, _assigns, shop) do
+    Agent.get_and_update(shop, fn
+      left when amount <= left -> {{:ok, [%Shop.Refunded{amount: amount}]}, left - amount}
+      left -> {{:ok, [%Shop.Refused{amount: amount}]}, left}
+    end)
+  end
+
+  @impl true
+  def teardown(shop), do: Agent.stop(shop)
+end
+
+lanes = [lanes: 2, lane_steps: 1, max_steps: 0, max_plans: 1, seed: 1]
+
+{:error, failure} = PropertyDamage.Next.run([model: Shop.BookingModel, adapter: Shop.Adapter] ++ lanes)
+
+IO.puts(PropertyDamage.Next.Failure.format(failure))
+```
+
+The shop is correct, and the run fails:
+
+```text
+Failed at step {2, 1}: {:events_differ, {2, 1}, [%Shop.Refunded{amount: 80}], [%Shop.Refused{amount: 80}]}
+Either the system under test or the simulator is wrong; PD cannot tell which.
+Steps
+  {1, 1} %Shop.Refund{amount: 80}
+  {2, 1} %Shop.Refund{amount: 80}
+Shrink runs: 6
+```
+
+The refund of lane 1 ran first and left 20. The refund of lane 2 then
+asked for 80 with 20 left, so the shop refused it, while the simulator
+predicted it booked. The fix is a simulator that reads what is left in
+the state it is given:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Shop.Simulator do
+  # Predicts a refund booked when enough is left, and refused otherwise.
+  @behaviour PropertyDamage.Model.Simulator
+
+  @impl true
+  def simulate(%Shop.Refund{amount: amount}, %{left: left}) when amount <= left,
+    do: [%Shop.Refunded{amount: amount}]
+
+  def simulate(%Shop.Refund{amount: amount}, _state), do: [%Shop.Refused{amount: amount}]
+end
+
+defmodule Shop.Model do
+  use PropertyDamage.Next.Model
+
+  def steps, do: Shop.BookingModel.steps()
+  def simulator, do: Shop.Simulator
+  def command_sequence_projection, do: Shop.Left
+end
+
+{:ok, report} = PropertyDamage.Next.run([model: Shop.Model, adapter: Shop.Adapter] ++ lanes)
+
+IO.puts("#{report.plans} plan passed")
+```
+
+### Overlapping leaves
+
+A leaf that yields lets the other lane run before it finishes. Two leaves
+overlap when one started before the other finished. PropertyDamage cannot
+see at which point an overlapping command took effect in your system, so
+it considers every order in which the lane leaves could have taken
+effect: every order that keeps each lane's own order and the real order
+of the leaves that did not overlap.
+
+- When a leaf completes, PropertyDamage drops each order whose predictions
+  the real events so far contradict, by the rules of "The comparison".
+- The leaves after it are predicted again in each order still standing,
+  each from the state that order leaves.
+- The run fails at the leaf where no order is left, with
+  `{:events_differ, leaf_key, predicted, real}`. `predicted` comes from
+  the first order PropertyDamage tried at that leaf, which explains every
+  other leaf that had completed.
+
+A plan whose leaves do not overlap has one order, the plan's own, and
+makes no simulator call while it runs.
+
+The next two adapters make a refund yield once. The first checks what is
+left and books the refund in one step, after the yield, so it is correct.
+The second checks at the call, yields, then books what it checked, so two
+refunds that overlap both book 80 of 100:
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+defmodule Shop.YieldingAdapter do
+  # Yields once, then checks and books the refund in one step.
+  @behaviour PropertyDamage.Next.Adapter
+
+  @impl true
+  def setup(config, runtime), do: Shop.Adapter.setup(config, runtime)
+
+  @impl true
+  def execute(refund, assigns, shop),
+    do: {:yield, fn -> Shop.Adapter.execute(refund, assigns, shop) end}
+
+  @impl true
+  def teardown(shop), do: Shop.Adapter.teardown(shop)
+end
+
+defmodule Shop.RacingAdapter do
+  # Checks what is left at the call, yields, then books what it checked.
+  @behaviour PropertyDamage.Next.Adapter
+
+  @impl true
+  def setup(config, runtime), do: Shop.Adapter.setup(config, runtime)
+
+  @impl true
+  def execute(%Shop.Refund{amount: amount}, _assigns, shop) do
+    enough? = amount <= Agent.get(shop, & &1)
+
+    {:yield,
+     fn ->
+       if enough? do
+         Agent.update(shop, &(&1 - amount))
+         {:ok, [%Shop.Refunded{amount: amount}]}
+       else
+         {:ok, [%Shop.Refused{amount: amount}]}
+       end
+     end}
+  end
+
+  @impl true
+  def teardown(shop), do: Shop.Adapter.teardown(shop)
+end
+
+overlapping = [model: Shop.Model, lanes: 2, lane_steps: 1, max_steps: 0, yields: 1, seed: 1]
+
+{:ok, report} = PropertyDamage.Next.run([adapter: Shop.YieldingAdapter] ++ overlapping)
+IO.puts("#{report.plans} plans passed")
+
+{:error, failure} = PropertyDamage.Next.run([adapter: Shop.RacingAdapter] ++ overlapping)
+IO.puts(PropertyDamage.Next.Failure.format(failure))
+```
+
+The correct shop passes every plan, whichever refund took effect first.
+The racing shop fails:
+
+```text
+Failed at step {2, 1}: {:events_differ, {2, 1}, [%Shop.Refused{amount: 80}], [%Shop.Refunded{amount: 80}]}
+Either the system under test or the simulator is wrong; PD cannot tell which.
+Commands of the two lanes, the two sequences of commands PropertyDamage runs in parallel, ran at the same time: one started before another finished. So PropertyDamage tried each order in which they could have taken effect, 2 orders at this command, and none of them explains the real events the system returned. The predicted events above come from the first of those orders, which explains every other command that had answered:
+  {1, 1}, {2, 1}
+Steps
+  {1, 1} %Shop.Refund{amount: 80}
+  {2, 1} %Shop.Refund{amount: 80}
+Shrink runs: 4
+```
+
+Both refunds answered `Refunded`, and no order of the two explains that:
+in each, the second refund meets 20 left. After the line "Either the
+system under test or the simulator is wrong", the failure says that the
+lanes overlapped, how many orders PropertyDamage tried at the failing
+command, and the order the predicted events come from. `failure.orders`
+holds the same two facts as `%{count: count, order: keys}`; it is `nil`
+for every other failure.
+
+Each overlap multiplies the orders, and each order standing costs one
+simulator call per later leaf. Keep `:yields` small and the lanes short.
+
+### Listed outcomes inside lanes
+
+A lane leaf may list outcomes with `outcomes/1`, as any leaf may (see
+"Several correct answers"). Its real events are matched against the
+outcomes listed in each order still standing, the assumed one first, and
+an order stands when one of them explains the leaf. When the leaf takes
+another outcome than the one the plan assumed, PropertyDamage records it
+in the journal as for a leaf outside the lanes and rebuilds the rest of
+the plan. The rebuilt plan keeps the schedule as run and the leaves
+already sent in both lanes, and no leaf is sent twice. The report's
+`Outcomes` section counts lane leaves too.
+
+<!-- pd-doc-verify: runnable -->
+```elixir
+two_lanes = [adapter: Card.Adapter, config: %{risk_check: true}, seed: 1, lanes: 2]
+
+{:ok, report} = PropertyDamage.Next.run([model: Card.ListingModel] ++ two_lanes)
+
+IO.puts("#{report.plans} plans passed in two lanes")
+```
+
+### A gate inside a lane
+
+A `when:` gate on an entry inside a lane is asked once, when the lane's
+commands are drawn, on the lane's own predicted state: the scope's
+`state` is the lane-alone state, and its `predicted` holds the lane-alone
+predictions of the earlier named entries. PropertyDamage does not ask the
+gate again when it predicts the lane leaves in order. So the entries a
+lane sends are the entries it drew.
+
+Take a sequence that refunds part of a payment, then refunds the rest
+behind a gate that asks whether anything is left. In lane 1 alone,
+something is left, so the gate lets the second refund in. If lane 2's
+refund runs between the two and takes the rest, the gate would have
+answered no in that order. The entry is sent anyway, and the comparison
+judges its result: a total simulator predicts the refund refused, and a
+correct shop refuses it.
+
+### A command whose value its lane did not mint
+
+A lane's commands are drawn from the lane's own predicted state, so a
+later command of a lane can name a value, a field marked `external()`,
+that an earlier leaf of the same lane mints only when the lane runs
+alone. Say lane 1 refunds 80 and then cancels that refund by the refund id
+the shop mints. If lane 2's refund ran first, lane 1's refund is refused
+and mints no id.
+
+PropertyDamage does not send such a command. There is no real value to
+send in place of the id, and sending a placeholder or `nil` would test
+the model's guess rather than your system. The leaf is skipped: it is not
+sent, not compared, and predicts nothing, as an entry whose gate does not
+hold. A later leaf of the lane that names a value of a skipped leaf is
+skipped too. PropertyDamage decides this from the prediction in order,
+in generation and in execution alike. When leaves overlap and several
+orders stand, it sends the leaf if the real events of the leaf that mints
+the value hold that value, and skips it otherwise.
+
+The run report counts the skipped leaves of the search plans per command,
+in the section `Skipped lane commands`, one line per command with its
+count, or `none`. `report.skipped` holds the same counts as a list of
+`%{command: module, count: count}`. A replay of the same journal skips
+the same leaves, and the journal records nothing about them.
 
 ## Limits
 
@@ -1698,11 +2055,21 @@ These are the limits of steps with alternatives as built:
   it.
 - **The comparison is per leaf and exact.** It has one form: count,
   module, then every field with `==`. It accepts no second answer of your
-  system, except an outcome the simulator listed with `outcomes/1` and
-  `nil` for a field marked `maybe_external()`, and it compares nothing
-  inside lanes.
-- **Lanes predict alone.** A model whose prediction for one lane depends
-  on what the other lane did is not supported.
+  system, except an outcome the simulator listed with `outcomes/1`, `nil`
+  for a field marked `maybe_external()`, and, inside lanes, the
+  prediction of another order in which overlapping leaves could have
+  taken effect.
+- **A simulator for lanes is total.** The simulator must predict every
+  command in every state the other lane can leave (see "What a model
+  owes"). A simulator that predicts one lane alone well can fail a correct
+  system.
+- **Overlaps cost simulator calls.** PropertyDamage sets no bound on the
+  orders it considers: a lane with many leaves inside one long yield of
+  the other lane makes many orders, each predicted again for every later
+  leaf.
+- **A gate inside a lane reads its own lane.** It is asked once, on the
+  lane-alone state, and not again in the order the leaves run (see "A
+  gate inside a lane").
 - **The failure names the step.** A failure other than `:events_differ`
   (a failed check, an adapter error, a raise) names the failing step, not
   the leaf. The printed failure lists the step's leaves below it.
