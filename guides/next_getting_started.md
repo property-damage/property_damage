@@ -234,7 +234,12 @@ with `StreamData` directly, such as `StreamData.constant(7)`, works too.
 - `fields` holds values that the model fixes for this command, with the
   `fields:` rule of section 4. The model on this page fixes none, so
   `fields` is `%{}`. `Map.merge/2` lets a value from `fields` replace
-  the drawn one when the model fixes it.
+  the drawn one when the model fixes it. `generator/2` builds its whole
+  map before `Map.merge/2` runs, so a generator in the map is built even
+  for a key that `fields` fixes, and `member_of([])` raises there
+  (`member_of/1 needs at least one member to draw from, got: []`). Leave
+  such a key out of the map when `fields` gives it, for example with
+  `Map.has_key?/2`.
 
 ## 4. The model and its step specs
 
@@ -1004,7 +1009,7 @@ A slot is a step's place in the plan, counted from 1. The step key is
 ### Leaf
 
 A command the new engine sends to your system. A step without
-alternatives is its own one leaf. A step that picks a sequence has one
+alternatives is its own one leaf (its `step.leaves` field is `nil`). A step that picks a sequence has one
 leaf per entry, or more when an entry has a sequence of its own.
 
 ### Run

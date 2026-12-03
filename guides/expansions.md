@@ -155,6 +155,9 @@ end
   rest of the drawn amount, which `parent` holds.
 - `once/1` applies `split/1` to the step specs `rewrite/2` receives, not
   again to the two top-ups it returns.
+- A model module does not `use PropertyDamage.Next.Command`, so it
+  imports the generators it uses, here `integer/1`, from
+  `PropertyDamage.Next.Gen`.
 
 [Stating alternatives](#stating-alternatives) explains each part in
 full. The model reuses `Wallet.Simulator` and `Wallet.Balance` of
@@ -433,6 +436,12 @@ step spec unchanged, or a list of alternatives for it.
 StepSpec.rewrite([TopUp], once(&split/1))
 ```
 
+`rewrite/2` normalizes its list itself: it takes command modules,
+`{Module, options}` tuples and step specs, and returns step specs. The
+[run report](next_run_report.md#layers) calls each function given to
+`rewrite/2` a layer, and prints a `Layers` section with one line per
+layer.
+
 ### The alternatives
 
 The list the function returns holds one or more alternatives:
@@ -477,7 +486,7 @@ What each field holds depends on the place:
 | Place | `state` | `parent` | `shared` | `predicted` |
 |---|---|---|---|---|
 | a step of `steps/0` (`when:`, `fields:`) | the predicted state | `nil` | `%{}` | `%{}` |
-| an alternative (`when:`, `shared:`) | the predicted state | the drawn command being expanded | `%{}` | `%{}` |
+| an alternative (`when:`, `shared:`) | the predicted state; for an alternative of an entry, the predicted state after the earlier leaves | the drawn command being expanded | `%{}` | `%{}` |
 | an entry of a sequence (`when:`, `fields:`) | the predicted state after the earlier leaves | the drawn command being expanded | the values the sequence drew with `shared:` | the events predicted for each earlier named entry of the sequence |
 
 A field that does not apply at a place holds an empty value there. A
@@ -604,6 +613,10 @@ its leaf key:
 {{0, 3}, 0} %Wallet.TopUp{amount: 13}
 {{0, 3}, 1} %Wallet.Confirm{balance: 71}
 ```
+
+Every step of this model has alternatives. For a step without them,
+`step.leaves` is `nil`, so a loop over a model that mixes both reads
+`step.leaves || []`.
 
 Steps `{0, 1}` and `{0, 2}` picked `parent()`, so each sent one leaf,
 whose key is the step's key. Step `{0, 3}` picked the sequence: a top-up
@@ -1013,7 +1026,9 @@ model loads, and the message names both wrappers. To find out, the new
 engine calls a bare function once more on each entry it returned, so keep
 side effects out of it. A recursive split needs a `when:` that stops it:
 the new engine raises during generation when a leaf would sit more than
-32 levels below its step.
+32 levels below its step. Each level wraps the key of its node, so the
+leaf key `{{{0, 7}, 0}, 1}` is the second entry of the first entry of
+step `{0, 7}`.
 
 `recurse(fun)` applies `fun` to every entry it returned, whatever the
 entry's command. In a model whose sequences hold entries of other
@@ -2041,7 +2056,7 @@ Both lanes run against the one context that the adapter's `setup/2`
 returned for the plan.
 
 A prefix step keeps the key `{0, slot}`. A lane step has the key
-`{1, slot}` or `{2, slot}`. A printed failure lists the prefix steps,
+`{1, slot}` or `{2, slot}`. Each lane counts its slots from 1. A printed failure lists the prefix steps,
 then lane 1's, then lane 2's. The next script, `lanes.exs`, runs the
 split model in two lanes, and checks the step keys of one plan:
 
