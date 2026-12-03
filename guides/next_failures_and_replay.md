@@ -17,35 +17,36 @@ The page reuses the wallet project of
 
 ## Words this page uses
 
-The getting-started page defines each of these terms in its section
-"Words"; each name below links to its entry.
+Each term links to its entry in the getting-started page's "Words".
 
-- A [plan](next_getting_started.md#plan) is the list of steps the new engine draws for one
-  execution against your system. A [step](next_getting_started.md#step) is one member of it.
-  A [slot and its step key](next_getting_started.md#slot-and-step-key) are the step's place
-  in the plan, counted from 1, and the key `{lane, slot}`.
-- A [step spec](next_getting_started.md#step-spec) is one kind of step your model lists in
-  `steps/0`, with rules such as `weight:` and `when:`.
-- A [leaf](next_getting_started.md#leaf) is one command the new engine sends. A step without
-  [alternatives](next_getting_started.md#alternative) is its own one leaf; a step with
-  alternatives may send several.
-- The [simulator](next_getting_started.md#simulator) predicts the
-  [predicted events](next_getting_started.md#predicted-events-and-real-events) of each
-  command; the [adapter](next_getting_started.md#adapter) returns the real events. The
-  [comparison](next_getting_started.md#comparison) fails the run when they differ.
-- A [projection](next_getting_started.md#projection) folds events into a state, and its
-  [checks](next_getting_started.md#check) test that state.
-- The [shrink](next_getting_started.md#shrink-and-shrink-run) searches for a smaller plan
-  that fails the same way; each plan it executes is a shrink run.
-- A [journal](next_getting_started.md#journal) records every draw of a plan, so the plan can
-  be built again; to [replay](next_getting_started.md#replay) is to execute a journal's plan
-  once.
-- An [assign](next_getting_started.md#assign) is a value drawn for the adapter rather than
-  for the command. An [outcome](next_getting_started.md#outcome) is one list of events a
-  command may lead to. A [lane](next_getting_started.md#lane) is one of two sequences of
-  steps a plan can run interleaved.
-- The [runtime](next_getting_started.md#runtime) is the second argument of the adapter's
-  `setup/2`, needed only to acknowledge assigns.
+- [Plan](next_getting_started.md#plan): the list of steps drawn for one execution. To
+  **draw** is to choose at random, from the seed, a step spec for a slot
+  and the fields of its command, the [drawn command](next_getting_started.md#drawn-command).
+- [Step](next_getting_started.md#step): one member of a plan. Its [slot](next_getting_started.md#slot-and-step-key)
+  is its place in the plan, counted from 1. Its step key is
+  `{lane, slot}`; a plan with one lane uses lane 0.
+- [Step spec](next_getting_started.md#step-spec): one kind of step the model lists in
+  `steps/0`, built from a [command module](next_getting_started.md#command) and rules such as
+  `weight:` and `when:`.
+- [Leaf](next_getting_started.md#leaf): one command the new engine sends. A step without
+  [alternatives](next_getting_started.md#alternative) is one leaf; a step with alternatives
+  can send several.
+- [Simulator](next_getting_started.md#simulator), [predicted state](next_getting_started.md#predicted-state),
+  [predicted and real events](next_getting_started.md#predicted-events-and-real-events),
+  [comparison](next_getting_started.md#comparison): the simulator predicts each command's
+  events from the predicted state; the comparison fails the run when the
+  real events differ.
+- [Projection](next_getting_started.md#projection), [check](next_getting_started.md#check),
+  [adapter](next_getting_started.md#adapter), [runtime](next_getting_started.md#runtime).
+- [Shrink and shrink run](next_getting_started.md#shrink-and-shrink-run): the search for a
+  smaller plan that fails the same way, and one plan it executes.
+- [Journal](next_getting_started.md#journal), [replay](next_getting_started.md#replay): the record of every draw
+  of a plan, and one execution of a journal's plan.
+- A plan is **built again** from its journal when the shrink tries a
+  smaller plan, or when a leaf's real events match an outcome the model
+  did not assume. The new engine keeps each recorded draw that still
+  fits and draws again where it does not.
+- [Assign](next_getting_started.md#assign), [outcome](next_getting_started.md#outcome), [lane](next_getting_started.md#lane).
 
 ## Before you start
 
@@ -62,12 +63,13 @@ in section 10 of the getting-started page, put the fault back: in
 <!-- pd-doc-verify: include guides/next_getting_started.md lib/wallet/balance.ex -->
 <!-- pd-doc-verify: include guides/next_getting_started.md lib/wallet/adapter.ex -->
 
-Each example on this page is a script, an `.exs` file in the project
-directory, which you run with `mix run`. A module that a script defines
-exists only while that script runs. Two examples save files under
-`lib/wallet/` instead: keep them, since the [Run report](next_run_report.md)
-page uses them. The first script runs the wallet model and keeps the
-failure. Save it as `failure.exs`:
+Most examples on this page are scripts: `.exs` files in the project
+directory, run with `mix run`. A module that a script defines exists only
+while the script runs. Two examples are project files instead,
+`lib/wallet/typo_model.ex` and `lib/wallet/peek.ex`; keep them, since the
+[Run report](next_run_report.md) page uses them. Save each file before
+you run the script that follows it. The first script runs the wallet
+model and prints the failure. Save it as `failure.exs`:
 
 <!-- pd-example: failure.exs -->
 <!-- pd-doc-verify: runnable -->
@@ -94,30 +96,31 @@ Shrink runs: 29
 
 A **printed failure** is the text `Failure.format/1` returns for a
 [failure](next_getting_started.md#failure). It has up to six parts, in
-this order. The wallet's failure above prints parts 1, 2, 4 and 5:
+this order. Section n of this page explains part n, and section 5 also
+explains part 6. The wallet's failure above prints parts 1, 2, 4 and 5:
 
 ```
-1. first line         Failed at ...: <reason>                 always
-2. difference lines   Either the system under test ...         a difference of events
-                      PropertyDamage sent the leaf ...         ... and the leaf had assigns
-                      The simulator listed N outcomes ...      ... and the simulator listed outcomes
-                      Commands of the two lanes ... ran at     ... and lane commands overlapped
-                        the same time ... (two lines)
-3. lane lines         Commands of the two lanes ...            a failure inside two lanes
-4. Steps              one line per step, one per leaf         every failure with a plan
-5. Shrink runs: N                                              every failure with a plan
-6. stop line          Shrinking stopped ...                    a shrink cut short by a limit
+part  starts with                      printed for
+1     Failed at ...: <reason>          every failure
+2     Either the system under test ... a difference of events
+3     Commands of the two lanes ...    a failure inside two lanes
+4     Steps                            every failure with a plan
+5     Shrink runs: N                   every failure with a plan
+6     Shrinking stopped ...            a shrink stopped early by a limit
 ```
 
-The sections below take the parts in this order. A failure that no plan
-caused prints the first line alone, as [No plan to blame](#no-plan-to-blame)
-shows.
+A failure that no plan caused prints part 1 alone
+([No plan to blame](#no-plan-to-blame)). Some parts need two lanes or
+steps with alternatives, which the wallet does not have; those sections
+link to [Steps with alternatives](expansions.md), which prints them on
+real output.
 
 ## 1. The first line
 
 The first line says where the run failed and why: a place, a colon, and
-the **reason**. The reason is `failure.reason` as `inspect/1` prints it,
-so a script can match on the same term the line shows.
+the **reason**. For every reason except a raise, the line prints
+`failure.reason` as `inspect/1` shows it, so a script can match on the
+same term.
 
 The place takes one of six forms:
 
@@ -130,9 +133,9 @@ The place takes one of six forms:
 | `Failed at step nil: ` | the adapter's `setup/2` failed, before any step |
 | `Failed: ` | the run failed after every plan passed, with no plan to blame |
 
-`<step>` is a [step key](next_getting_started.md#slot-and-step-key),
-`<leaf>` a [leaf](next_getting_started.md#leaf) key, and `<Command>` the
-last part of the command module's name. The wallet run above prints the
+`<step>` is a step key. `<leaf>` is a leaf key: `{step_key, n}` for the
+command at place `n`, counted from 0, among the commands of a step with
+alternatives. `<Command>` is the last part of the command module's name. The wallet run above prints the
 first form. The second form needs a step with
 [alternatives](next_getting_started.md#alternative), which sends several
 commands:
@@ -148,12 +151,11 @@ The reason takes one of these forms:
 | `{:check, name, message}` | the term | a [check](next_getting_started.md#check) failed |
 | `{:adapter_error, term}` | the term | `setup/2` or `execute/3` returned `{:error, term}` |
 | `{:raise, exception}` | `raised <Module>: <message>` | your code raised, threw or exited |
-| `{:never_drawn, rows}` | the term | a step spec was never drawn, and the run's option `never_drawn: :fail` asked to fail for it ([No plan to blame](#no-plan-to-blame)); `rows` holds one map per such step spec |
+| `{:never_drawn, rows}` | the term | a step spec was never drawn, and the option `never_drawn: :fail` was given ([No plan to blame](#no-plan-to-blame)); `rows` holds one map per such step spec |
 | `{:unacknowledged_assigns, rows}` | the term | a step set an assign that the adapter never acknowledged ([No plan to blame](#no-plan-to-blame)); `rows` holds one map per such assign |
 
-A raise is the one reason the line does not print as the term. The line
-shows the exception's module and message, while `failure.reason` holds
-the whole exception struct.
+For a raise, the line shows the exception's module and message, and
+`failure.reason` holds the whole exception struct.
 
 ### At startup and at teardown
 
@@ -166,10 +168,9 @@ projection's state, and the atom `:startup` or `:teardown`.
 
 Without events, a startup check can only test what the model sets in
 `init/0`. The next projection sets a withdrawal limit of 0 by mistake,
-and its startup check catches it. The model below it names the
-projection in `check_projections/0`, which lists further projections
-whose checks the run also runs, beside the projection of
-`command_sequence_projection/0`. Save the script as `startup.exs`:
+and its startup check catches it. A model may name extra projections,
+run for their checks, in `check_projections/0`. Save the script as
+`startup.exs`:
 
 <!-- pd-example: startup.exs -->
 <!-- pd-doc-verify: runnable -->
@@ -230,10 +231,10 @@ one on real output, a check that expects an empty wallet at the end.
 ### At setup, and a raise
 
 The next script runs the wallet model with two adapters that have a
-mistake each. The first cannot start a wallet. The second has no
-`execute/3` clause for a withdrawal. The first has no `teardown/1`: that
-callback is optional, and an adapter that starts nothing needs none. Save
-the script as `adapters.exs`:
+mistake each. `Wallet.ClosedAdapter` cannot start a wallet.
+`Wallet.TopUpAdapter` has no `execute/3` clause for a withdrawal.
+(`Wallet.ClosedAdapter` also has no `teardown/1`. That is not a mistake:
+the callback is optional.) Save the script as `adapters.exs`:
 
 <!-- pd-example: adapters.exs -->
 <!-- pd-doc-verify: runnable -->
@@ -296,8 +297,8 @@ Shrink runs: 9
   exit becomes `{:raise, %ErlangError{original: {:throw, value}}}` or
   `{:raise, %ErlangError{original: {:exit, reason}}}`.
 
-A mistake in the adapter fails the run and shrinks like a fault of the
-system. The first line tells them apart. Here it names the adapter's own
+A mistake in the adapter fails the run, and the run shrinks it, as it
+would a fault of the system. The first line tells them apart. Here it names the adapter's own
 function, `Wallet.TopUpAdapter.execute/3`, so the adapter is wrong. A
 fault of the system shows as a difference of events or a failed check
 instead.
@@ -315,14 +316,15 @@ Two cases do this:
   reason is `{:unacknowledged_assigns, rows}`; [Run report](next_run_report.md#assigns)
   shows it.
 
-The next model turns the comparison of `when:` around by mistake, so it
-never draws a withdrawal. Save it as `lib/wallet/typo_model.ex`:
+The next model tests `state.expected < 0` in the `when:` of its
+withdrawal, where `state.expected > 0` is meant, so it never draws a
+withdrawal. Save it as `lib/wallet/typo_model.ex`:
 
 <!-- pd-example: lib/wallet/typo_model.ex -->
 <!-- pd-doc-verify: runnable -->
 ```elixir
 defmodule Wallet.TypoModel do
-  # Wallet.Model with the comparison of `when:` turned around.
+  # Wallet.Model with `<` where the withdrawal's `when:` means `>`.
   use PropertyDamage.Next.Model
 
   alias PropertyDamage.Next.StepSpec
@@ -364,25 +366,27 @@ mix run never_drawn.exs
 Failed: {:never_drawn, [%{command: Wallet.Withdraw, reason: :never_eligible, spec: 2}]}
 ```
 
-Each row names the command module, the step spec's position in the list
-`steps/0` returns, counted from 1, and why the run never drew it. There
-are two reasons:
+Each row holds three keys:
 
-- `:never_eligible`: its `when:` returned false at every slot.
-- `:never_chosen`: its `when:` held at some slot, but the draw never
-  picked it.
+- `command`: the command module of the step spec;
+- `spec`: the step spec's position in the list `steps/0` returns,
+  counted from 1;
+- `reason`: `:never_eligible` when its `when:` returned false at every
+  slot, or `:never_chosen` when its `when:` held at some slot but the
+  draw never picked it.
+
 Without a withdrawal, the run never meets the wallet's fault, so every
-plan passed. In such a failure, `plan`, `journal`, `step`, `seed`,
-`plan_number` and `original` are `nil`, and `failure.report` holds the
+plan passed. In such a failure, `plan`, `journal`, `step`, `leaf`,
+`seed`, `plan_number`, `original`, `sent_assigns` and `orders` are `nil`, and `failure.report` holds the
 counts of the run ([Run report](next_run_report.md)).
 
 ## 2. The difference lines
 
 A reason `{:events_differ, ...}` adds the line "Either the system under
-test or the simulator is wrong; PropertyDamage cannot tell which." Three
-more lines can follow it. This section shows two of them on real output;
-the third, about lane commands that overlapped, belongs to
-[The lane lines](#3-the-lane-lines).
+test or the simulator is wrong; PropertyDamage cannot tell which." This
+section shows, on real output, the lines that can follow it about
+assigns and about listed outcomes. Two more lines, about lane commands
+that overlapped, are in [The lane lines](#3-the-lane-lines).
 
 ### The assigns the leaf received
 
@@ -393,9 +397,8 @@ data that reaches the system only as an assign may explain its answer.
 
 The next model draws one assign for each withdrawal, `peek`: whether the
 client reads the balance before it withdraws. `boolean()` draws `false`
-or `true`. A command module gets it from `use
-PropertyDamage.Next.Command`; a model imports it from
-`PropertyDamage.Next.Gen`, the module that holds those generators. The
+or `true`. A model is not a command module, so it imports `boolean/0`
+from `PropertyDamage.Next.Gen`, where the generators live. The
 adapter reads the balance when `peek` is true, and acknowledges the
 assign with `PropertyDamage.Next.Runtime.ack/2`, which takes the
 runtime and the assign's key ([Assigns](expansions.md#assigns) teaches
@@ -487,8 +490,9 @@ withdrawal received `peek: false`. Whether the client read the balance
 first must not change what a wallet pays out, so a correct wallet hides
 that data, and the wallet is wrong.
 
-The rule's second half covers the other case. The simulator receives the
-command and the predicted state, never the assigns. So if a correct
+The printed rule's second half, "if not, the data belongs in the
+command", covers a system that may depend on the assign. The simulator
+receives the command and the predicted state, never the assigns. So if a correct
 system did answer differently by an assign, the simulator could not
 predict that answer. Move such data into the command's fields, where the
 simulator sees it.
@@ -505,9 +509,10 @@ command may lead to. A simulator can list several with
 `PropertyDamage.Next.outcomes/1`, when the system may answer a command
 in more than one correct way
 ([Several correct answers](expansions.md#several-correct-answers-outcomes-1)).
-The new engine builds the whole plan before it sends anything, and
-each later step is drawn from the predicted state. So for each leaf it
-must assume one of the listed outcomes, the first one unless the journal
+The new engine builds the whole plan before it sends anything. Each
+step is drawn from the predicted state that the earlier steps' predicted
+events leave. To have those events before anything runs, the new engine
+must pick one listed outcome per leaf: the first one, unless the journal
 records another. When the real events match another listed outcome, the
 run takes that one and goes on. When they match none of them, the
 printed failure says so.
@@ -574,18 +579,23 @@ hold.
 ## 3. The lane lines
 
 With the option `lanes: 2`, a plan runs a [prefix](next_getting_started.md#prefix)
-of steps first, then two [lanes](next_getting_started.md#lane) of steps
-whose commands interleave, in an order the plan draws, its
-[schedule](next_getting_started.md#schedule). The printed text of the
-engine calls the lanes "the two sequences of commands PropertyDamage runs
-in parallel": the two lanes advance side by side, one command at a time.
+of steps first, then two [lanes](next_getting_started.md#lane) of steps.
+The new engine sends one command at a time, taking the lanes' commands
+in turns, in an order the plan draws, its
+[schedule](next_getting_started.md#schedule). The engine's printed text
+calls the lanes "the two sequences of commands PropertyDamage runs in
+parallel"; read "in parallel" as this interleaving.
 
-The wallet model runs one lane, so it never prints the lines of this
-section, and this page cannot show them on the wallet.
-[Steps with alternatives](expansions.md) shows each on real output, from
-a bank model with two lanes. Here is the block from
-[Which command failed, and in what order](expansions.md#which-command-failed-and-in-what-order),
-as that section prints it:
+The wallet model has one lane, so it never prints these lines, and this
+page cannot show them on the wallet. The bank models of
+[Steps with alternatives](expansions.md) print them on real output; the
+excerpts below are copied from there.
+
+**The block of lane commands.** It lists each command of both lanes in
+the order sent, up to the failing command, which ends with
+`<- failed here`. `Steps` lists lane 1's steps and then lane 2's, so the
+block is where you see how the lanes interleaved. From
+[Which command failed, and in what order](expansions.md#which-command-failed-and-in-what-order):
 
 ```
 Commands of the two lanes (the two sequences of commands PropertyDamage runs in parallel), in the order PropertyDamage sent them:
@@ -594,21 +604,19 @@ Commands of the two lanes (the two sequences of commands PropertyDamage runs in 
   lane 1 {{1, 1}, 1} Capture  <- failed here
 ```
 
-- **The block.** Its header is followed by one line per command of both
-  lanes, `lane <n> <key> <Command>`, in the order the new engine sent
-  them, up to the failing command. The failing command's line ends with
-  `<- failed here`. `Steps` lists lane 1's steps and then lane 2's, so
-  the block is where you see how the lanes interleaved.
-- **Overlap.** Two commands **overlap** when one starts before the other
-  finishes. The new engine then cannot know which took effect first, so
-  it tries each **order**: each sequence of the lane commands that keeps
-  each lane's own order and could have happened. If no order explains
-  the real events, the printed failure adds two lines after "Either".
-  The first says how many orders it tried; the second gives the keys of
-  the order that the predicted events come from. The block also gets a
-  line under its header that says the commands overlapped.
-  [Overlapping leaves](expansions.md#overlapping-leaves) shows these
-  lines on real output.
+**The orders lines.** Two commands **overlap** when one starts before
+the other finishes. The new engine then cannot know which took effect
+first, so it tries each **order**: each sequence of the lane commands
+that keeps each lane's own order. If no order explains the real events,
+two lines follow "Either": how many orders it tried, and the keys of the
+order the predicted events come from. The block then also gets a line
+under its header saying the commands overlapped. From
+[Overlapping leaves](expansions.md#overlapping-leaves), shortened:
+
+```
+Commands of the two lanes, ... ran at the same time: ... So PropertyDamage tried each order in which they could have taken effect, 2 orders at this command, and none of them explains the real events the system returned. ...
+  {1, 1}, {2, 1}
+```
 
 `failure.orders` holds the same two facts as
 `%{count: count, order: keys}`. It is `nil` for every other failure.
@@ -619,7 +627,7 @@ Commands of the two lanes (the two sequences of commands PropertyDamage runs in 
 drawn command. A step with alternatives sends several commands, its
 [leaves](next_getting_started.md#leaf), and lists them below its own line, indented further, in the order
 they ran, each with its leaf key and its command. The wallet's steps have
-no alternatives, so each is its own one leaf and has no line below it.
+no alternatives, so each is one leaf and has no line below it.
 [Which command failed, and in what order](expansions.md#which-command-failed-and-in-what-order)
 shows a step with two leaves under `Steps`:
 
@@ -635,7 +643,8 @@ the real value the adapter received.
 
 ## 5. Shrink runs, and the two stop lines
 
-`Shrink runs: N` counts the plans the new engine executed while it
+A **stop line** is the last line of a printed failure when a limit
+stopped the shrink early. `Shrink runs: N` counts the plans the new engine executed while it
 shrank the failing plan, each a
 [shrink run](next_getting_started.md#shrink-and-shrink-run). It is 0 when
 nothing was shrunk.
@@ -643,8 +652,8 @@ nothing was shrunk.
 The shrink stops on its own when it finds no smaller plan to try. Two
 options of `PropertyDamage.Next.run/1` stop it sooner:
 
-- `max_shrink_runs`: the most shrink runs, the final run of the shrunk
-  plan included. The default is 500.
+- `max_shrink_runs`: the most shrink runs, the number `Shrink runs: N`
+  prints. The default is 500.
 - `max_shrink_time`: the most milliseconds the shrink may take. The
   default is `nil`, no limit.
 
@@ -720,8 +729,8 @@ Shrinking stopped after 121 ms (max_shrink_time). The plan may shrink further; r
 With five shrink runs, the shrink removed the other steps but had not yet
 lowered the amounts: the same failure with no limit keeps a top-up of 10.
 `failure.shrink_ended` says why the shrink stopped: `:cap` for
-`max_shrink_runs`, `:time` for `max_shrink_time` (`:cap` when both were
-spent at one check), `:done` when it found no smaller plan to try, and
+`max_shrink_runs`, `:time` for `max_shrink_time` (`:cap` when both ran
+out at the same moment), `:done` when it found no smaller plan to try, and
 `nil` when nothing was shrunk.
 
 The **shrink budget** is the limit `max_shrink_runs` sets. Its default of
@@ -808,10 +817,10 @@ report.plans: 1
 | `report` | the [run report](next_getting_started.md#run-report) of the run ([Run report](next_run_report.md)); `nil` for a failure that `replay/2` returns |
 | `sent_assigns` | the assigns the failing leaf received, when it was sent and then failed by a difference of events or a failed check; `%{}` when it received none; `nil` for any other failure |
 | `orders` | the orders tried when lane commands overlapped (section 3); `nil` otherwise |
-| `withdrawn` | the slots withdrawn while the final plan was built, each `%{key: key, command: module}`. A slot is withdrawn when the plan is built again and the step spec the slot picked is no longer offered there ([Run report](next_run_report.md#withdrawn)) |
-| `kept` | the fields whose value a step spec's function drew from a StreamData generator, which the new engine cannot adjust when the plan is built again ([Run report](next_run_report.md#kept)) |
+| `withdrawn` | the slots the final plan skipped, each `%{key: key, command: module}`: when the plan was built again, the step spec a slot had picked was no longer allowed there ([Run report](next_run_report.md#withdrawn)) |
+| `kept` | the fields drawn from a StreamData generator inside a step spec's function; the new engine cannot check such a value when the plan is built again ([Run report](next_run_report.md#kept)) |
 | `shrink_runs` | the shrink runs, as printed |
-| `shrink_dropped` | the shrink candidates dropped without a run, because the model raised while their plan was rebuilt |
+| `shrink_dropped` | the smaller plans the shrink did not run, because the model raised while the plan was built again |
 | `shrink_ended` | why the shrink stopped (section 5) |
 | `shrink_time` | the milliseconds the shrink took; 0 when nothing was shrunk |
 | `original` | the `plan`, `journal`, `step`, `reason` and `withdrawn` of the plan that failed first, before the shrink |
@@ -918,11 +927,10 @@ keeps one as a test.
 `PropertyDamage.Next.Journal.from_binary/2` turns a saved binary back
 into a journal. Give it the option `model:` whenever another `mix run`,
 `mix test` or IEx session saved the binary. The binary names modules and
-fields by atom. An atom exists in a running Elixir only once a module
-that uses it has loaded, and `from_binary/2` creates no atom of its own.
-With `model:`, it first loads the model and the modules the model names,
-which creates those atoms. `replay/2` does this for you when you give it
-a binary.
+fields by atom, and `from_binary/2` creates no atom. An atom exists only
+once a module that uses it is loaded, so `model:` makes `from_binary/2`
+load the model's modules first. `replay/2` does this for you when you
+give it a binary.
 
 `PropertyDamage.Next.plan/3` builds a plan from a model and a seed, or
 from a model and a journal, and runs nothing. Its third argument, a
@@ -978,7 +986,9 @@ weight and assign keys, the keys of its `fields:`, and the shape of its
 alternatives. The new engine compares the journal's fingerprint with the
 model's before it builds anything.
 
-Change the weight of the top-up in `lib/wallet/model.ex` from 3 to 2.
+Run `save.exs` first if you have not, since the journal must come from
+the model as it was. Then change the weight of the top-up in
+`lib/wallet/model.ex` from 3 to 2.
 One line changes, `{TopUp, weight: 3},` to `{TopUp, weight: 2},`; here
 is the whole file:
 
@@ -1021,10 +1031,8 @@ with the version of PropertyDamage:
 ** (PropertyDamage.Next.ModelChangedError) the model changed: Wallet.Model no longer has the spec list the journal was recorded on (a spec was added, removed, moved or reweighted, or its option, change or assign keys differ), so the journal cannot be replayed on it
 ```
 
-The message's "option" and "change" keys name parts that a step spec no
-longer has. Read its cause as: a step spec was added, removed, moved or
-reweighted, or its assign keys, its `fields:` or its alternatives
-changed.
+The message also names "option" and "change" keys; step specs no longer
+have them, so ignore those two words.
 `plan/3` raises the same error for that journal. Two ways out:
 
 - Undo the change, and the journal replays again.
@@ -1036,13 +1044,17 @@ changed.
 The fingerprint covers names and shapes, not functions or values. An
 edit inside a `when:` function, a generator or a simulator goes
 unnoticed: the journal still loads, and the new engine fits each stored
-value to the generator as it now is. The same error is raised for a
-leaf whose listed outcome the journal records by its position, when the
-simulator now lists fewer outcomes than that position
+value to the generator as it now is.
+
+The same error has a second cause. A journal records a listed outcome by
+its position, say 2. If the simulator now lists fewer outcomes for that
+leaf, the position names nothing
 ([The journal as run](expansions.md#the-journal-as-run) shows that
 message).
 
-Put the weight back to 3 before you go on:
+Put the weight back to 3: save the file below as `lib/wallet/model.ex`
+again, and run `replay.exs` once more. The journal replays, and fails as
+before:
 
 <!-- pd-example: lib/wallet/model.ex -->
 <!-- pd-doc-verify: runnable -->

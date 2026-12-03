@@ -2,56 +2,56 @@
 
 This page is for a user of the [new engine](next_getting_started.md#the-new-engine) who
 wants the [run](next_getting_started.md#run) inside `mix test`, beside the project's other
-tests. After it, you can write one test per property, choose its
-[seeds](next_getting_started.md#seed), make a failing run print a readable
-[failure](next_getting_started.md#failure) in the test output, and keep the
-[journal](next_getting_started.md#journal) of a failure as a regression test.
+tests. After it, you can:
+
+- write one test for each model you run;
+- choose the [seeds](next_getting_started.md#seed) a test runs;
+- make a failing run print a readable [failure](next_getting_started.md#failure);
+- keep the plan of a failure as a test that runs it again.
 
 The page reuses the wallet project of
 [Getting started with the new engine](next_getting_started.md), with the files that sections
-2 to 8 of that page save; it does not need that page's `run.exs`. It
-adds one script in the project directory and files under `test/`. It
-assumes you have read how to save and replay a journal in
+2 to 7 of that page save under `lib/wallet/`. It adds one script in the
+project directory and files under `test/`. It assumes you have read how
+to save and replay a journal in
 [Failures and replay](next_failures_and_replay.md).
 
 PropertyDamage has no ExUnit case template and no assertion macro for the
 new engine. A test calls `PropertyDamage.Next.run/1` or
-`PropertyDamage.Next.replay/2` like any other function, as this page
-shows.
+`PropertyDamage.Next.replay/2` like any other function.
 
 ## Words this page uses
 
-The getting-started page defines each of these terms in its section
-"Words"; each name below links to its entry.
+Each term links to its entry in the getting-started page's "Words".
 
-- A [model](next_getting_started.md#model) lists the kinds of step a plan may hold, each a
-  [step spec](next_getting_started.md#step-spec), in its function `steps/0`, with rules such
-  as `weight:`, how often the step spec is drawn.
-- A [plan](next_getting_started.md#plan) is the list of steps the new engine draws for one
-  execution against your [system](next_getting_started.md#system-under-test). Its
-  [steps](next_getting_started.md#step) have [step keys](next_getting_started.md#slot-and-step-key) such as
-  `{0, 10}`: lane 0, slot 10.
-- The [adapter](next_getting_started.md#adapter) sends each command to the system; its
-  `setup/2` starts what one plan needs.
-- The [simulator](next_getting_started.md#simulator) predicts the
-  [predicted events](next_getting_started.md#predicted-events-and-real-events) of each
-  command.
-- The [shrink](next_getting_started.md#shrink-and-shrink-run) searches for a smaller plan
-  that fails the same way, the shrunk plan; each plan it executes is a
-  shrink run.
-- A [failure](next_getting_started.md#failure) is what a failing run returns.
+- [Model](next_getting_started.md#model): lists the kinds of step a plan may hold, each a
+  [step spec](next_getting_started.md#step-spec), in `steps/0`, with rules such as `weight:`,
+  how often the step spec is drawn.
+- [Plan](next_getting_started.md#plan), [step](next_getting_started.md#step), [lane](next_getting_started.md#lane),
+  [slot and step key](next_getting_started.md#slot-and-step-key): a step key such as
+  `{0, 10}` is lane 0, slot 10.
+- [Adapter](next_getting_started.md#adapter): sends each command to the
+  [system](next_getting_started.md#system-under-test); its `setup/2` starts what one plan
+  needs.
+- [Simulator](next_getting_started.md#simulator),
+  [predicted and real events](next_getting_started.md#predicted-events-and-real-events),
+  [comparison](next_getting_started.md#comparison).
+- [Shrink and shrink run](next_getting_started.md#shrink-and-shrink-run): the search for a
+  smaller plan that fails the same way, the shrunk plan, and one plan it
+  executes.
+- [Failure](next_getting_started.md#failure): what a failing run returns.
   `PropertyDamage.Next.Failure.format/1` prints it as text, the printed
   failure.
-- A [journal](next_getting_started.md#journal) records every draw of a plan; to
-  [replay](next_getting_started.md#replay) is to execute a journal's plan once, with
+- [Journal](next_getting_started.md#journal), [replay](next_getting_started.md#replay): the record of every draw
+  of a plan, and one execution of a journal's plan with
   `PropertyDamage.Next.replay/2`.
 
 ## Before you start
 
-The first tests on this page need the wallet's fault: it refuses a
-withdrawal of the whole balance. Section 4 of this page fixes it again,
-so the project ends as the getting-started page left it. If you fixed the
-wallet in section 10 of the getting-started page, put the fault back: in
+The first tests on this page need the wallet's fault: `Wallet.Service`
+refuses a withdrawal of the whole balance. Section 4 of this page fixes
+the wallet, so `lib/wallet/service.ex` ends as the getting-started page
+left it. If you fixed the wallet in section 10 of the getting-started page, put the fault back: in
 `lib/wallet/service.ex`, test `amount < balance` again where the fix
 tests `amount <= balance`.
 
@@ -73,10 +73,10 @@ ExUnit.start()
 ```
 
 The outputs on this page come from Elixir 1.20. Two lines of each vary
-from run to run: the first, with ExUnit's seed and `max_cases`, the
-number of tests ExUnit may run at once; and the line `Finished in`, with
-the times. Earlier versions of Elixir print the
-last lines of the summary in another form.
+from run to run. The first line holds ExUnit's seed and `max_cases`, the
+number of tests ExUnit may run at once. The line `Finished in` holds the
+times. Earlier versions of Elixir print the last lines, from `Result:`
+on, in another form.
 
 ## 1. One test per property
 
@@ -126,10 +126,9 @@ Running ExUnit with seed: 727744, max_cases: 32
 
 Somewhere in those lines are the reason and the steps of the shrunk
 plan, mixed with the plan's internals: every draw the journal records
-and the events predicted for each step. `PropertyDamage.Next.Failure.format/1`
-prints only the readable lines, which
-[Failures and replay](next_failures_and_replay.md) explains. So match on
-the result, and hand that text to `flunk/1`, which fails the test with
+and the events predicted for each step. `Failure.format/1` prints only
+the readable lines; [Failures and replay](next_failures_and_replay.md)
+explains them. So match on the result, and hand that text to `flunk/1`, which fails the test with
 the text as its message. Replace the contents of
 `test/wallet_property_test.exs` with:
 
@@ -180,9 +179,15 @@ Failed: 1 test
 ```
 
 The message that `flunk/1` received, the printed failure, shows
-indented under the test's name. A test may take
-`async: true`: each plan starts its own wallet in the adapter's
-`setup/2`, so tests that run at the same time share nothing.
+indented under the test's name. It reads as in
+[section 9 of the getting-started page](next_getting_started.md#9-read-the-failure):
+the failing step with its predicted and real events, the line about the
+comparison, the steps of the shrunk plan, and `Shrink runs: 29`, the
+number of plans the shrink ran.
+
+A test module may pass `async: true` to `use ExUnit.Case`: each plan
+starts its own wallet in the adapter's `setup/2`, so tests that run at
+the same time share nothing.
 
 ExUnit stops a test after 60 seconds. A run against a slow system, with
 many plans, or with a long shrink can take longer. To raise the limit
@@ -195,15 +200,15 @@ The [seed](next_getting_started.md#seed) fixes every plan a run draws.
 The test above gives `seed: 1`, so every `mix test` sends the same plans,
 and a failure in it reproduces on every machine.
 
-Two seeds are in play, and only one reaches the run:
+Two seeds are in play, and the run uses only the one you pass it:
 
 - **The run's seed** is the `seed:` option of `run/1`. The new engine
   draws every plan from it.
-- **ExUnit's seed** is the number ExUnit prints on the first line, and
-  draws anew for each `mix test`. ExUnit uses it to order the tests;
-  `mix test --seed 5` repeats an order. It does not reach the run: the
-  test above sends the same plans, and prints the same failure, under
-  every ExUnit seed.
+- **ExUnit's seed** orders the tests. ExUnit draws a new one for each
+  `mix test` and prints it on the first line; `mix test --seed 5`
+  repeats an order. It reaches the run only if a test passes it, as the
+  last test of this section does. The test above sends the same plans,
+  and prints the same failure, under every ExUnit seed.
 
 To try more plans, run more seeds. To try a seed you choose without
 editing the test, read it from the environment. The next test does both:
@@ -308,7 +313,7 @@ Failed: 1 test
 ```
 
 Seed 2 draws other plans and finds the same fault with another shrunk
-plan, at slot 3. A run of three seeds sends up to three times the plans
+plan, whose withdrawal sits at slot 3, step key `{0, 3}`. A run of three seeds sends up to three times the plans
 of one, so it takes up to three times as long when every plan passes.
 
 To draw a new run seed on each `mix test`, pass ExUnit's seed to the run
@@ -334,8 +339,10 @@ defmodule Wallet.AnySeedTest do
 end
 ```
 
-Each `mix test` now tries another seed. To repeat a failure, pass the
-seed the message names back to ExUnit:
+Each `mix test` now tries another seed, and a failing run's message
+names it, such as `seed 7`. That output changes with every run, so this
+page does not show one. To repeat a failure, pass the seed the message
+names back to ExUnit:
 
 ```bash
 mix test test/wallet_any_seed_test.exs --seed 7
@@ -375,8 +382,8 @@ of a failure replays that plan. Save it under `test/`, next to the tests
 that read it, and replay it in a test.
 
 Save the next script as `save_journal.exs`, in the project directory
-beside `mix.exs`, and run it from there. It runs the model, which must
-still have the wallet's fault, and writes the journal of the shrunk plan
+beside `mix.exs`, and run it from there, before section 4 fixes the
+wallet: it needs a failing run. It writes the journal of the shrunk plan
 to `test/journals/`. `PropertyDamage.Next.Journal.to_binary/1` turns a
 journal into a binary that a file can hold:
 
@@ -404,7 +411,8 @@ The file is binary: keep it as the script wrote it, and do not edit it.
 
 The test reads the binary and gives it to
 `PropertyDamage.Next.replay/2`, which loads it and executes its plan
-once. The path in `File.read!/1` is relative to the project directory,
+once. `replay/2` returns `{:error, failure}` or, when the plan passes,
+`{:ok, result}`, where `result` is a map. The path in `File.read!/1` is relative to the project directory,
 where `mix test` runs. Save the test as
 `test/wallet_regression_test.exs`:
 
@@ -508,16 +516,17 @@ Result: 3 passed
 ```
 
 The three tests pass: the property on seeds 1 to 3, the property on
-ExUnit's seed, and the replay of the saved plan.
+ExUnit's seed, and the replay of the saved plan. The replay needs the
+journal file; without it, the regression test fails with a
+`File.Error`, so run `save_journal.exs` of section 3 first.
 
 A saved journal replays only on the model it was recorded on. If you
 change the list `steps/0` returns, for example a weight, the replay
-cannot tell which step spec each recorded draw meant. It then raises
+cannot tell which [step spec](next_getting_started.md#step-spec) each
+recorded draw meant. It then raises
 `PropertyDamage.Next.ModelChangedError`, and the test errors without
-sending anything.
-The journal can no longer show the fault it was saved for. Delete it
-and its test, or, if the changed model still finds a failure, save that
-failure's journal in its place.
+sending anything. Delete that journal and its test, or save a new one:
+put the fault back, run `save_journal.exs` again, and fix the wallet.
 [The model changed](next_failures_and_replay.md#the-model-changed) shows
 the error and what the journal checks.
 
