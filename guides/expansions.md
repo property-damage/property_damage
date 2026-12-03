@@ -1282,7 +1282,7 @@ projections fold the events the adapter returned, and the checks run. A
 failing leaf fails the run at its step, and later leaves of that step do
 not run.
 
-A value your system mints (creates and returns) for one leaf reaches
+A value your system creates and returns for one leaf reaches
 later leaves as the real value, as it reaches later steps
 ([How the receipt number travels](next_getting_started.md#how-the-receipt-number-travels)).
 Inside a sequence, a later entry can name the
@@ -1303,7 +1303,7 @@ off. PropertyDamage compares, in order:
 
 The strict rule for placeholders: a field whose prediction holds a
 placeholder equals only the real value that placeholder stands for. A
-system that answers with an id it minted for another command therefore
+system that answers with an id it created for another command therefore
 differs.
 
 The comparison runs after the leaf completes and before the checks run.
@@ -1327,11 +1327,11 @@ shows each of these lines on real output. A leaf whose simulator listed
 several outcomes adds one more line (see
 [What the new engine does with listed outcomes](#what-the-new-engine-does-with-listed-outcomes)).
 
-### A value the system must mint: `external()`
+### A value the system must create: `external()`
 
 A field marked with `external()` in an event struct is a value the system
-mints. If the system answers `nil` there, the leaf fails with
-`:events_differ`, at the leaf that should have minted the value. Without
+creates. If the system answers `nil` there, the leaf fails with
+`:events_differ`, at the leaf that should have created the value. Without
 this rule, the `nil` would pass the comparison and reach a later command
 that picks the value, far from the leaf at fault. Save the script as
 `open.exs`:
@@ -1340,7 +1340,7 @@ that picks the value, far from the leaf at fault. Save the script as
 <!-- pd-doc-verify: runnable -->
 ```elixir
 defmodule Wallet.Opened do
-  # The wallet's id is minted by the system.
+  # The wallet's id is created by the system.
   import PropertyDamage, only: [external: 0]
 
   defstruct [:owner, id: external()]
@@ -1413,7 +1413,7 @@ and the script prints the tag of its reason:
 
 ### A value the system may leave `nil`: `maybe_external()`
 
-Some fields are minted for some requests only, such as a code a system
+Some fields are created for some requests only, such as a code a system
 issues when it has one. Mark such a field with `maybe_external()`. It
 behaves as `external()` with one difference: a real `nil` passes. A real
 value still follows the strict rule.
@@ -1956,7 +1956,7 @@ shrink also:
 - lowers each pick toward the first alternative, so a step that can run as
   `parent()` ends up doing so unless the failure needs the sequence;
 - removes a step together with all its leaves, and together with every
-  later step that uses a value one of those leaves minted. It never
+  later step that uses a value one of those leaves created. It never
   removes one leaf alone;
 - lifts a child: it replaces a step, or an entry below it, by one of the
   entries of the alternative it picked, and keeps the result only when
@@ -2618,14 +2618,14 @@ answered no in that order. The entry is sent anyway, and the comparison
 judges its result: a total simulator predicts the refund refused, and a
 correct shop refuses it.
 
-### A command whose value its lane did not mint
+### A command whose value its lane did not create
 
 A lane's commands are drawn from the lane's own predicted state, so a
 later command of a lane can name a value, a field marked `external()`,
-that an earlier leaf of the same lane mints only when the lane runs
+that an earlier leaf of the same lane creates only when the lane runs
 alone. Say lane 1 refunds 80 and then cancels that refund by the refund id
-the shop mints. If lane 2's refund ran first, lane 1's refund is refused
-and mints no id.
+the shop creates. If lane 2's refund ran first, lane 1's refund is refused
+and creates no id.
 
 PropertyDamage does not send such a command. There is no real value to
 send in place of the id, and sending a placeholder or `nil` would test
@@ -2634,7 +2634,7 @@ sent, not compared, and predicts nothing, as an entry whose gate does not
 hold. A later leaf of the lane that names a value of a skipped leaf is
 skipped too. PropertyDamage decides this from the prediction in order,
 in generation and in execution alike. When leaves overlap and several
-orders stand, it sends the leaf if the real events of the leaf that mints
+orders stand, it sends the leaf if the real events of the leaf that creates
 the value hold that value, and skips it otherwise.
 
 The run report counts the skipped leaves of the search plans per command,

@@ -1,10 +1,21 @@
 defmodule PropertyDamage.Next.Report do
   @moduledoc """
-  What one run of `PropertyDamage.Next.run/1` saw, in one place.
+  The run report: what one run of `PropertyDamage.Next.run/1` saw, in one
+  place, so that a reader can tell whether the run tested what the model
+  meant it to test.
 
-  `run/1` returns it as `{:ok, report}` after a passing run and inside the
-  failure of a failing one (`PropertyDamage.Next.Failure`), so a reader finds
-  the same facts in both cases. A report is a plain struct with these
+      report =
+        case PropertyDamage.Next.run(model: Wallet.Model, adapter: Wallet.Adapter, seed: 1) do
+          {:ok, report} -> report
+          {:error, failure} -> failure.report
+        end
+
+      IO.puts(PropertyDamage.Next.Report.format(report))
+
+  `run/1` returns it as `{:ok, report}` after a passing run and inside
+  the failure of a failing one (`PropertyDamage.Next.Failure`), so a
+  reader finds the same facts in both cases. [Run report](next_run_report.md)
+  walks through every section. A report is a plain struct with these
   fields:
 
     * `plans` - the number of plans the search executed
@@ -12,12 +23,12 @@ defmodule PropertyDamage.Next.Report do
       `%{key: key, command: module}`. For a failing run it is the failure's
       own list. A plan the search draws from a seed never withdraws a slot,
       so the list is empty unless the run failed on a shrunk plan
-    * `kept` - the sites where PD's engine drew a dependent StreamData
-      generator it cannot fit (see `PropertyDamage.Next.Plan`)
-    * `layers` - one `%{layer: name, specs_changed: n}` per function applied
-      to the model's specs by `PropertyDamage.Next.StepSpec.rewrite/2`, in
-      application order. A layer that matched nothing
-      shows `specs_changed: 0`, which is how a misspelled layer shows up. The
+    * `kept` - the sites where PropertyDamage's engine drew a dependent
+      StreamData generator it cannot fit (see `PropertyDamage.Next.Plan`)
+    * `layers` - one `%{layer: name, specs_changed: n}` per function
+      applied to the model's specs by `PropertyDamage.Next.StepSpec.rewrite/2`,
+      in application order. A layer that matched nothing shows
+      `specs_changed: 0`, which is how a misspelled layer shows up. The
       name is `"Mod.fun/arity"` for a captured function
     * `never_drawn` - one `%{spec: id, command: module, reason: reason}` for
       each spec no step of the search plans came from. The reason is
@@ -42,7 +53,7 @@ defmodule PropertyDamage.Next.Report do
       whose simulator lists no outcomes has `[]`
     * `skipped` - one `%{command: module, count: n}` per command, sorted by
       command: how many lane leaves of the search plans were skipped because
-      their command or assigns named a value their own lane did not mint
+      their command or assigns named a value their own lane did not create
       (see `PropertyDamage.Next.plan/3`). A skipped leaf is not sent and not
       compared. The plans the shrink executes are not counted. A run without
       such a leaf has `[]`
@@ -131,16 +142,56 @@ defmodule PropertyDamage.Next.Report do
   end
 
   @doc """
-  Renders `report` as text: the same lines for the same report.
+  Renders `report` as text, the same lines for the same report, so that
+  a run's report can be printed or compared in a test.
 
-  The text has one section per field, each with its header on a line of its
-  own: `Layers`, `Withdrawn`, `Kept`, `Never drawn`, `Assigns`, `Outcomes`
-  and `Skipped lane commands`. A layer line reads `<layer>: specs changed: <n>`, an assign
-  line `<command> <key>: set <n>, acknowledged <n>`, and a never-drawn line
-  `<command> (spec <id>): never eligible` or `never chosen`. The outcomes
-  section has a line `<command>` per command, then one indented line per
-  listed outcome, `outcome <index> [<event>, ...]: matched <n>`. A skipped
-  line reads `<command>: skipped <n>`. An empty section reads `none`.
+      IO.puts(PropertyDamage.Next.Report.format(report))
+
+  A passing run of a model without alternatives or assigns prints:
+
+      Run report
+      plans: 100
+
+      Layers
+        none
+
+      Withdrawn
+        none
+
+      Kept
+        none
+
+      Never drawn
+        none
+
+      Assigns
+        every assign a port acts on must be acknowledged by that port at least once
+        target Wallet.Adapter
+
+      Outcomes
+        none
+
+      Skipped lane commands
+        none
+
+  The text opens with `Run report` and a line `plans: <n>`. Then it has
+  one section per field, each with its header on a line of its own:
+  `Layers`, `Withdrawn`, `Kept`, `Never drawn`, `Assigns`, `Outcomes` and
+  `Skipped lane commands`. A layer line reads
+  `<layer>: specs changed: <n>`, a withdrawn line
+  `<command> at step <key>`, a kept line `<site> <command> <key>`, and a
+  never-drawn line `<command> (spec <id>): never eligible` or
+  `never chosen`. The `Assigns` section always opens with the line
+  `every assign a port acts on must be acknowledged by that port at least
+  once`, then has a line `target <adapter>` per target, each followed by
+  one indented line per assign,
+  `<command> <key>: set <n>, acknowledged <n>`. The outcomes section has
+  a line `<command>` per command, then one indented line per listed
+  outcome, `outcome <index> [<event>, ...]: matched <n>`. A skipped line
+  reads `<command>: skipped <n>`. Any other empty section reads `none`,
+  and so does `Assigns` when its map holds no target.
+
+  [Run report](next_run_report.md) explains each section.
   """
   @spec format(t()) :: String.t()
   def format(%__MODULE__{} = report) do

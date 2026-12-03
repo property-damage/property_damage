@@ -1,6 +1,17 @@
 defmodule PropertyDamage.Next.Engine.Native do
   @moduledoc """
-  PD's own engine.
+  PropertyDamage's own engine, and the default of the `:engine` option. It
+  draws each value from the key's seed and fits a stored value to a domain
+  that moved, so that a journal still rebuilds a plan after a model's
+  generators change.
+
+      key = {{0, 1}, :command, :amount}
+      {7, entry} = Native.draw(%Journal{seed: 42}, key, integer(1..10), 42)
+      # entry is {:integer, 7, 1..10}
+
+      # The range shrank to 1..5: the stored 7 is clamped to 5.
+      Native.draw(%Journal{seed: 42, entries: %{key => entry}}, key, integer(1..5), 42)
+      #=> {5, {:integer, 5, 1..5}}
 
   On a key with no entry it draws afresh from the key's seed: an integer
   uniformly over the range, a member uniformly by index, and any other
@@ -17,17 +28,18 @@ defmodule PropertyDamage.Next.Engine.Native do
       at the stored index is taken, else the last member if the list got
       shorter; the entry records the index in the current list.
 
-  A StreamData entry `{:stream_data, value, path}`
-  under a generator that is not a PD description is walked: the stored
-  path is followed on the current generator from the key's seed, cut at
-  its longest prefix that exists there, and the value reached is returned
+  A StreamData entry `{:stream_data, value, path}` under a generator that
+  is not a PropertyDamage description is walked: the stored path is
+  followed on the current generator from the key's seed, cut at its
+  longest prefix that exists there, and the value reached is returned
   with the path that reached it. The stored value is not read, so a
-  changed generator gives a value it can draw. An entry of another kind is
-  replaced by a fresh draw from the key's seed.
+  changed generator gives a value it can draw. An entry of another kind
+  is replaced by a fresh draw from the key's seed.
 
-  A generator that a `from/2` function, a `fields:` function or a dependent
-  assign returned arrives wrapped in `PropertyDamage.Next.Engine.Dependent` when it is not
-  a PD description. This engine draws the wrapped generator as any other
+  A generator that a `from/2` function, a `fields:` function or a
+  dependent assign returned arrives wrapped in
+  `PropertyDamage.Next.Engine.Dependent` when it is not a PropertyDamage
+  description. This engine draws the wrapped generator as any other
   StreamData generator, path included, so after its source changes the
   value follows the stored path on the new generator. It cannot fit that
   value to the new domain, so it does not export `fits_dependent?/1`, and

@@ -1,11 +1,11 @@
 defmodule PropertyDamage.Next.Skip do
   @moduledoc false
   # The rule that skips a lane leaf whose command or assigns name a value
-  # its lane did not mint. Each lane's commands are drawn from that lane's
+  # its lane did not create. Each lane's commands are drawn from that lane's
   # own predicted state, so a later leaf of a lane can name a value that an
-  # earlier leaf of the same lane mints only when the other lane does not
+  # earlier leaf of the same lane creates only when the other lane does not
   # run first: a refund id, say, where the other lane's refund leaves too
-  # little and the system refuses the refund without minting an id. Such a
+  # little and the system refuses the refund without creating an id. Such a
   # leaf cannot be sent, so it is skipped: not sent, not compared, and it
   # predicts nothing. A leaf that names a value of a skipped leaf is skipped
   # by the same rule, since the skipped leaf holds no value.

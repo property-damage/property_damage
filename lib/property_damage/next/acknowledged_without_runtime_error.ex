@@ -2,7 +2,15 @@ defmodule PropertyDamage.Next.AcknowledgedWithoutRuntimeError do
   @moduledoc """
   Raised when `PropertyDamage.Next.Runtime.ack/2` receives, as its first
   argument, something other than the runtime PropertyDamage passed to the
-  adapter's `setup/2`.
+  adapter's `setup/2`, so that an adapter that passes another value, such
+  as its own context, fails at the call with a message that says where
+  the runtime comes from.
+
+      # Wrong: the first argument is the adapter's context.
+      Runtime.ack(context, :retry)
+
+      # Right: the runtime that setup/2 received, kept in the context.
+      Runtime.ack(context.runtime, :retry)
 
   `value` is the argument received and `key` the key of the call. The error
   is a misuse of PropertyDamage, not a failure of the system under test:

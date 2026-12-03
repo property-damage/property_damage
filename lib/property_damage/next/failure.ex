@@ -1,14 +1,26 @@
 defmodule PropertyDamage.Next.Failure do
   @moduledoc """
   A failed run: which plan failed, at which step and command, and why.
+  `PropertyDamage.Next.run/1` and `PropertyDamage.Next.replay/2` return it
+  as `{:error, failure}`, so that a test can print it, keep its journal
+  and replay the failing plan.
 
-  `plan_number` counts the run's plans from 1 and `seed` is the seed of the
-  plan that failed first. `plan` and `journal` are the final plan as run
-  and its journal: when a leaf took an outcome its simulator listed with
-  `PropertyDamage.Next.outcomes/1` other than the one assumed, the plan
-  rebuilt from the journal that records it (see `PropertyDamage.Next.run/1`),
-  so the journal replays to the same plan; `withdrawn` lists the slots withdrawn while
-  building it, `step` is the key of its failing step, and `reason` is
+      case PropertyDamage.Next.run(model: Wallet.Model, adapter: Wallet.Adapter, seed: 1) do
+        {:ok, _report} -> :ok
+        {:error, failure} -> IO.puts(PropertyDamage.Next.Failure.format(failure))
+      end
+
+  [Failures and replay](next_failures_and_replay.md) reads a printed
+  failure line by line and lists every field.
+
+  `plan_number` counts the run's plans from 1 and `seed` is the seed of
+  the plan that failed first. `plan` and `journal` are the final plan as
+  run and its journal: when a leaf took an outcome its simulator listed
+  with `PropertyDamage.Next.outcomes/1` other than the one assumed, the
+  plan rebuilt from the journal that records it (see
+  `PropertyDamage.Next.run/1`), so the journal replays to the same plan;
+  `withdrawn` lists the slots withdrawn while building it, `step` is the
+  key of its failing step, and `reason` is
   `{:check, name, message}`, `{:adapter_error, term}`, `{:raise, exception}`
   or `{:events_differ, leaf_key, predicted, real}`. A step fails at its
   first failing leaf (see `PropertyDamage.Next.Step`), and `step` names the
@@ -43,9 +55,9 @@ defmodule PropertyDamage.Next.Failure do
   `orders` is `nil` unless leaves of the two lanes overlapped and no order
   in which they could have taken effect explains the failing leaf (see
   `PropertyDamage.Next.run/1`). Then it is `%{count: n, order: keys}`: `n`
-  is the number of orders PD tried at the failing leaf, and `keys` the
+  is the number of orders PropertyDamage tried at the failing leaf, and `keys` the
   lane leaves, in order, of the order whose prediction `reason` holds: the
-  first order PD tried there, which explains every other lane leaf that
+  first order PropertyDamage tried there, which explains every other lane leaf that
   had completed. It may hold the other lane's leaf still open, where that
   leaf took effect in the order.
 
@@ -82,7 +94,7 @@ defmodule PropertyDamage.Next.Failure do
   `report` is the `PropertyDamage.Next.Report` of the run, with the counts
   of its search plans; it is `nil` for a failure `replay/2` returns.
 
-  `kept` lists every site where PD's engine drew a dependent StreamData
+  `kept` lists every site where PropertyDamage's engine drew a dependent StreamData
   generator it cannot fit, across every plan the call built, shrink
   candidates included (see `PropertyDamage.Next.Plan`).
 
@@ -146,42 +158,58 @@ defmodule PropertyDamage.Next.Failure do
         }
 
   @doc """
-  Renders `failure` as text: the same lines for the same failure.
+  Renders `failure` as text, the same lines for the same failure, so that
+  a reader sees the failing command, the reason and the shrunk plan.
 
-  The first line names the failing command and the reason. For a failure at
-  startup it is `Failed at startup, before the first step: ` and the reason,
-  and for a failure at teardown `Failed at teardown, after the last step: `
-  and the reason. For a failing command of a plan step it names the command
-  by the last segment of its module name: `Failed at step <step>
-  (<Command>): ` and the reason when the command is the step's own, and
+      IO.puts(PropertyDamage.Next.Failure.format(failure))
+
+  A difference of events on a plan without alternatives prints:
+
+      Failed at step {0, 10} (Withdraw): {:events_differ, {0, 10}, [%Wallet.Withdrawn{amount: 10, balance: 0}], [%Wallet.Refused{amount: 10, balance: 10}]}
+      Either the system under test or the simulator is wrong; PropertyDamage cannot tell which.
+      Steps
+        {0, 9} %Wallet.TopUp{amount: 10}
+        {0, 10} %Wallet.Withdraw{amount: 10}
+      Shrink runs: 29
+
+  The first line names the failing command and the reason. For a failure
+  at startup it is `Failed at startup, before the first step: ` and the
+  reason, and for a failure at teardown
+  `Failed at teardown, after the last step: ` and the reason. For a
+  failing command of a plan step it names the command by the last
+  segment of its module name: `Failed at step <step> (<Command>): ` and
+  the reason when the command is the step's own, and
   `Failed at leaf <leaf> of step <step> (<Command>): ` and the reason when
   the step has several commands and another one failed. A failing setup,
-  which has no step, keeps `Failed at step nil: ` and the reason. The reason
-  is the inspected term, except that a raise prints by its message on one
-  line (each line of the message trimmed, empty lines dropped, the rest
-  joined by a space): `raised KeyError: key :id not found in: %{}`.
+  which has no step, keeps `Failed at step nil: ` and the reason. The
+  reason is the inspected term, except that a raise prints by its message
+  on one line (each line of the message trimmed, empty lines dropped, the
+  rest joined by a space): `raised KeyError: key :id not found in: %{}`.
   `reason` keeps the exception.
-  For a difference
-  of events, the next line says: "Either the system under test or the
-  simulator is wrong; PD cannot tell which." When PD sent the failing leaf
-  assigns, that line is followed by "PD sent the leaf these assigns:", one
-  indented line per assign with its key and the value the adapter
-  received, and then "If a correct system hides this data, the system is
-  wrong; if not, the data belongs in the command." No other reason prints
-  these lines. For a leaf whose simulator listed more than one outcome
-  with `PropertyDamage.Next.outcomes/1`, the next line says: "The
-  simulator listed N outcomes for this leaf and the real events match none
-  of them; the predicted events above are the outcome PD assumed." When
-  `orders` is set, two lines follow: one saying that commands of the two
-  parallel lanes ran at the same time, that PropertyDamage tried each of
-  the `n` orders in which they could have taken effect and that none
+
+  For a difference of events, the next line says: "Either the system
+  under test or the simulator is wrong; PropertyDamage cannot tell
+  which." When PropertyDamage sent the failing leaf assigns, that line is
+  followed by "PropertyDamage sent the leaf these assigns:", one indented
+  line per assign with its key and the value the adapter received, and
+  then "If a correct system hides this data, the system is wrong; if not,
+  the data belongs in the command." No other reason prints these lines.
+  For a leaf whose simulator listed more than one outcome with
+  `PropertyDamage.Next.outcomes/1`, the next line says: "The simulator
+  listed N outcomes for this leaf and the real events match none of them;
+  the predicted events above are the outcome PropertyDamage assumed."
+  When `orders` is set, two lines follow: one saying that commands of the
+  two parallel lanes ran at the same time, that PropertyDamage tried each
+  of the `n` orders in which they could have taken effect and that none
   explains the real events, and naming the order the predicted events
-  come from; then that order's leaf keys. Then comes the block of lane
-  commands described below, for a plan with two lanes. Then comes one line
-  per step of the final plan, its key and its drawn command. Below a step with
-  leaves, one line per leaf in the order they run, indented further, gives
-  the leaf's key and its command as generation drew it, placeholders
-  included. Then come the shrink runs.
+  come from; then that order's leaf keys.
+
+  Then comes the block of lane commands described below, for a plan with
+  two lanes. Then comes a line `Steps`, and one line per step of the
+  final plan, its key and its drawn command. Below a step with leaves,
+  one line per leaf in the order they run, indented further, gives the
+  leaf's key and its command as generation drew it, placeholders
+  included. Then comes the line `Shrink runs: <n>`.
   When the run budget ended the shrink, a last line says so and names the
   option that sets the budget, `max_shrink_runs`. When the time limit ended
   it, the last line is `Shrinking stopped after <shrink_time> ms
@@ -284,7 +312,7 @@ defmodule PropertyDamage.Next.Failure do
   defp short_name(command),
     do: command.__struct__ |> Module.split() |> List.last()
 
-  # A difference of events says that PD cannot tell which side is wrong,
+  # A difference of events says that PropertyDamage cannot tell which side is wrong,
   # and lists the assigns the leaf was sent, since data that reaches the
   # system only as an assign may explain the real events.
   defp difference(%__MODULE__{reason: {:events_differ, key, _predicted, _real}} = failure) do

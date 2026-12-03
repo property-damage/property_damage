@@ -770,9 +770,8 @@ outcome, so the earlier command creates no value. The new engine then
 does not send the later command: it **skips** it. This section counts
 the skipped lane commands of the search plans, one line per command
 module, `<command>: skipped <n>`. The wallet runs one lane, so the
-section reads `none`, and this page cannot show it otherwise. The linked
-page says the system **mints** a value where this page says creates.
-[A command whose value its lane did not mint](expansions.md#a-command-whose-value-its-lane-did-not-mint)
+section reads `none`, and this page cannot show it otherwise.
+[A command whose value its lane did not create](expansions.md#a-command-whose-value-its-lane-did-not-create)
 explains the rule. `report.skipped` holds one
 `%{command: module, count: n}` per line.
 

@@ -1,9 +1,22 @@
 defmodule PropertyDamage.Next.Runtime do
   @moduledoc """
-  PD's handle for the ports, passed to the adapter's `setup/2`.
+  The runtime: the second argument of the adapter's `setup/2`. The
+  adapter keeps it so that it can call `ack/2`, which tells
+  PropertyDamage that the adapter acted on an assign.
 
-  The adapter keeps it and uses PD's services through it; its contents are
-  PD's own and may change, so the adapter never reads its fields.
+      def setup(_config, runtime) do
+        {:ok, wallet} = Wallet.Service.start()
+        {:ok, %{wallet: wallet, runtime: runtime}}
+      end
+
+      def execute(%Wallet.Withdraw{amount: amount}, assigns, context) do
+        if assigns[:peek], do: Runtime.ack(context.runtime, :peek)
+        ...
+      end
+
+  The adapter uses PropertyDamage's services through the runtime; its
+  contents belong to PropertyDamage and may change, so the adapter never
+  reads its fields.
   """
 
   alias PropertyDamage.Next.{
@@ -20,20 +33,25 @@ defmodule PropertyDamage.Next.Runtime do
   @running_key {__MODULE__, :running_step}
 
   @doc """
-  Acknowledges that the adapter acted on the assign `key` of the command it
-  is executing, and returns `:ok`.
+  Acknowledges that the adapter acted on the assign `key` of the command
+  it is executing, and returns `:ok`. The run report counts these calls,
+  so that a run can catch an assign the model draws and the adapter
+  silently ignores.
 
-  A step spec sets an assign beside a command for a port to act on, and an
-  adapter calls this wherever it takes an assign into account; PD counts
-  the calls per command module and key. `runtime` is the handle `setup/2`
-  received. The command is the one `execute/3` is running: for a step with
-  alternatives, a leaf, and the assigns are the leaf's merged ones (see
-  `PropertyDamage.Next.Step`).
+      if assigns[:retry], do: Runtime.ack(context.runtime, :retry)
 
-  PD finds the running command from the process that called `execute/3`, or
-  from a process that lists it in `$callers`, as a `Task` started there
-  does. PD makes the command running around every call it makes into the
-  adapter for it, `execute/3` and each continuation, so while two leaves
+  A step spec sets an assign beside a command for a port to act on, and
+  an adapter calls this wherever it takes an assign into account;
+  PropertyDamage counts the calls per command module and key. `runtime`
+  is the runtime `setup/2` received. The command is the one `execute/3`
+  is running: for a step with alternatives, a leaf, and the assigns are
+  the leaf's merged ones (see `PropertyDamage.Next.Step`).
+
+  PropertyDamage finds the running command from the process that called
+  `execute/3`, or from a process that lists it in `$callers`, as a `Task`
+  started there does. PropertyDamage makes the command running around
+  every call it makes into the adapter for it, `execute/3` and each
+  continuation, so while two leaves
   of a plan with lanes are open at once, an acknowledgment counts for the
   leaf whose part made it. A process the adapter starts during one part of
   a leaf, such as a `Task`, must acknowledge before that part returns or
@@ -44,6 +62,11 @@ defmodule PropertyDamage.Next.Runtime do
       did not set `key`: the key is absent, `nil` or `false`
     * `PropertyDamage.Next.AcknowledgedIgnoredAssignError` when the target
       lists `key` in `ignored_assigns:`
+    * `PropertyDamage.Next.AcknowledgedWithoutRuntimeError` when the first
+      argument is not the runtime
+
+  [Run report](next_run_report.md#assigns) shows the counts this call
+  feeds.
   """
   @spec ack(t(), atom()) :: :ok
   def ack(%__MODULE__{}, key) when is_atom(key), do: do_ack(key)

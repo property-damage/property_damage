@@ -934,7 +934,7 @@ mix run receipts.exs
 100 plans passed
 ```
 
-[A value the system must mint](expansions.md#a-value-the-system-must-mint-external)
+[A value the system must create](expansions.md#a-value-the-system-must-create-external)
 and [The comparison](expansions.md#the-comparison) give the full rules,
 and [A value the system may leave
 `nil`](expansions.md#a-value-the-system-may-leave-nil-maybe_external)

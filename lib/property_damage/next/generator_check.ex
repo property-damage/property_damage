@@ -1,17 +1,17 @@
 defmodule PropertyDamage.Next.GeneratorCheck do
   @moduledoc false
-  # The tests the values a model hands to PD must pass.
+  # The tests the values a model hands to PropertyDamage must pass.
   #
   # An assign must be a generator: StreamData's own test of a generator (a
-  # %StreamData{}, an atom, or a tuple of generators), widened to PD's
+  # %StreamData{}, an atom, or a tuple of generators), widened to PropertyDamage's
   # descriptions and delegated values, plus a mint marker.
   #
   # A value of a command's generator map, or of a shared: map, is either
   # drawn or plain. It is drawn when it is a generator, a from/2, a mint
   # marker, or a tuple whose elements are generators and atoms with at least
   # one generator among them. It is plain when it holds no generator at all,
-  # and PD uses it as it is. Anything else raises: a generator inside a map,
-  # a list, a struct or a tuple that also holds a plain value, which PD
+  # and PropertyDamage uses it as it is. Anything else raises: a generator inside a map,
+  # a list, a struct or a tuple that also holds a plain value, which PropertyDamage
   # would never draw, a range and a function.
 
   alias PropertyDamage.Mint
@@ -40,7 +40,7 @@ defmodule PropertyDamage.Next.GeneratorCheck do
   end
 
   @doc """
-  Whether PD draws `value`, a value of a generator map or a shared: map, or
+  Whether PropertyDamage draws `value`, a value of a generator map or a shared: map, or
   uses it as it is: `:draw` or `:plain`. Raises `ArgumentError` for any
   other value, saying where it was found.
   """

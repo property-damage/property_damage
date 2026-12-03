@@ -16,7 +16,7 @@ defmodule PropertyDamage.Next.Execution do
   # the last leaf, not a settled state, and it runs one target, so no
   # teardown check follows a failure.
   #
-  # A leaf is a command PD sends (see `PropertyDamage.Next.Step`). A step
+  # A leaf is a command PropertyDamage sends (see `PropertyDamage.Next.Step`). A step
   # with leaves sends each of its leaves in order, each with its own command
   # and merged assigns, and its drawn command only when a leaf is that
   # command. A step without leaves sends its own command and assigns under
@@ -87,14 +87,14 @@ defmodule PropertyDamage.Next.Execution do
   # compared leaf with listed outcomes naming the outcome it matched, the
   # lane leaves skipped, and the orders tried.
   #
-  # A lane leaf whose command or assigns name a value its lane did not mint
+  # A lane leaf whose command or assigns name a value its lane did not create
   # is skipped (`PropertyDamage.Next.Skip`): it takes its turn in the
   # schedule without a call, and is not compared or folded. While one order
   # stands and it is the plan's, the plan's predictions decide, as they did
-  # for generation; otherwise the real events of the minting leaf do.
+  # for generation; otherwise the real events of the creating leaf do.
   #
   # Before a leaf reaches the adapter, its command and assigns are made
-  # concrete. A placeholder becomes the value the system minted: the field at
+  # concrete. A placeholder becomes the value the system created: the field at
   # the placeholder's path in the real event at its index, among the events
   # its leaf returned. A mint marker becomes a value derived from a nonce
   # drawn once per execution and from the marker's stamp, the leaf and
@@ -528,8 +528,8 @@ defmodule PropertyDamage.Next.Execution do
 
   # Whether a lane leaf is skipped. While the run follows the order the
   # plan predicts, one order standing and it the plan's, a value is held
-  # when the plan predicts it minted, as generation decided; otherwise,
-  # after leaves overlapped, when the real events of its minting leaf hold
+  # when the plan predicts it created, as generation decided; otherwise,
+  # after leaves overlapped, when the real events of its creating leaf hold
   # it.
   defp skip?(leaf, run) do
     held? =
@@ -1127,7 +1127,7 @@ defmodule PropertyDamage.Next.Execution do
 
   # The nil rule, in one place: whether the system may answer `nil` for the
   # value a placeholder stands for. A field marked `maybe_external()` may be
-  # left nil; one marked `external()` must be minted, so a real nil differs
+  # left nil; one marked `external()` must be created, so a real nil differs
   # from its prediction.
   defp accepts_nil?(%Placeholder{} = placeholder, run),
     do: MapSet.member?(run.nullable, placeholder)
@@ -1236,10 +1236,10 @@ defmodule PropertyDamage.Next.Execution do
 
   # A compared leaf whose events lack a placeholder's value that its own
   # prediction holds fails with a difference before a later leaf needs the
-  # value, and a lane leaf that names a value its lane did not mint is
+  # value, and a lane leaf that names a value its lane did not create is
   # skipped before it is sent. So a plan generation built never reaches the
   # raise below: it guards the engine, as the missing prediction does, for
-  # a plan whose leaves name a value no earlier leaf is predicted to mint.
+  # a plan whose leaves name a value no earlier leaf is predicted to create.
   defp resolve(%Placeholder{step: step, event_index: index, path: path} = placeholder, events) do
     case minted(placeholder, events) do
       {:ok, value} ->

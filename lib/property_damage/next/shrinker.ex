@@ -59,7 +59,7 @@ defmodule PropertyDamage.Next.Shrinker do
   #         descending into the first that fails;
   #   4. only after a round in which passes 2 and 3 adopted nothing: remove
   #      each step together with the later steps that hold a placeholder
-  #      minted by it or by one of its leaves, in their drawn command or in
+  #      created by it or by one of its leaves, in their drawn command or in
   #      a leaf's command, a removal no single block can make when the
   #      later steps would otherwise pick another step's value; the first
   #      removal adopted starts the rounds again from pass 2;
@@ -306,7 +306,7 @@ defmodule PropertyDamage.Next.Shrinker do
   defp depends?(later, key),
     do: holds?(later.command, key) or Enum.any?(later.leaves || [], &holds?(&1.command, key))
 
-  # Whether `term` holds a placeholder minted by the step at `key` or by a
+  # Whether `term` holds a placeholder created by the step at `key` or by a
   # leaf below it.
   defp holds?(%Placeholder{step: node}, key), do: under?(node, key)
   defp holds?(%_{} = struct, key), do: struct |> Map.from_struct() |> holds?(key)
