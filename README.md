@@ -1439,6 +1439,22 @@ is browsable in the `guides/` directory and rendered on
 [Getting Started](guides/getting_started.md). To add your own lines to the
 failure report, see the [log lines guide](guides/log_lines.md).
 
+## The new engine (unreleased)
+
+PropertyDamage holds a second engine, `PropertyDamage.Next`, beside
+today's engine. Today's engine, `PropertyDamage.run/1`, is the released
+one, and every other section of this README describes it. The new
+engine is not released yet. It adds steps that run in more than one way
+and steps that run in two interleaved lanes. It has its own modules for
+models, commands and adapters, so code written for one engine does not
+run on the other. These pages teach the new engine:
+
+- [Getting started with the new engine](guides/next_getting_started.md)
+- [Failures and replay](guides/next_failures_and_replay.md)
+- [Run report](guides/next_run_report.md)
+- [Running in ExUnit](guides/next_exunit.md)
+- [Steps with alternatives](guides/expansions.md)
+
 ## Agent Skills
 
 The repository carries [Claude Code skills](https://code.claude.com/docs/en/skills)

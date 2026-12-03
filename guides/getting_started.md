@@ -439,6 +439,22 @@ characters; the shrunk failure still fails the same way. To put your own lines
 in the report, such as the requests an adapter sends, call
 `PropertyDamage.log/2`; see the [log lines guide](log_lines.md).
 
+## The new engine (unreleased)
+
+PropertyDamage holds a second engine, `PropertyDamage.Next`, beside
+today's engine. Today's engine, `PropertyDamage.run/1`, is the released
+one, and this page teaches it. The new
+engine is not released yet. It adds steps that run in more than one way
+and steps that run in two interleaved lanes. It has its own modules for
+models, commands and adapters, so code written for one engine does not
+run on the other. These pages teach the new engine:
+
+- [Getting started with the new engine](next_getting_started.md)
+- [Failures and replay](next_failures_and_replay.md)
+- [Run report](next_run_report.md)
+- [Running in ExUnit](next_exunit.md)
+- [Steps with alternatives](expansions.md)
+
 ## Next Steps
 
 - [Writing Effective Invariants](writing_invariants.md)
