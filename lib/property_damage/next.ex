@@ -116,11 +116,23 @@ defmodule PropertyDamage.Next do
   from 1, rebuilds the rest of the plan from that journal and goes on with
   the next leaf; no leaf is sent twice (see `run/1`).
 
+  A journal that records, for a leaf outside the lanes, an index outside
+  the outcomes the simulator now lists for that leaf (a plain list being
+  one outcome) was written on another model: `plan/3` and `replay/2`
+  raise `PropertyDamage.Next.ModelChangedError` for it, naming the leaf,
+  the recorded index and the number listed. A rebuild during a run or a
+  shrink reads such an index as the first outcome instead and drops it
+  from the journal, since an earlier leaf's outcome or the shrinker's edit
+  of another value can leave a leaf fewer outcomes. A lane leaf's index
+  counts the outcomes listed in the order of the lane leaves that
+  explained the real events, which the plan does not hold, so it is read
+  as the first outcome when it is out of range.
+
   Generation raises `ArgumentError`, naming the command module, for an
   empty list, for an element that is not a list, for two outcomes equal as
   predictions, and for an `outcomes/1` value inside the returned list
-  rather than returned as the whole result. A plan with two lanes of a
-  model whose simulator returns `outcomes/1` raises `ArgumentError` too.
+  rather than returned as the whole result. The same rule holds for the
+  leaves inside the lanes of a plan with two lanes (see `run/1`).
   """
   @spec outcomes([[struct()]]) :: PropertyDamage.Next.Outcomes.t()
   def outcomes(listed), do: %PropertyDamage.Next.Outcomes{listed: listed}
@@ -132,7 +144,9 @@ defmodule PropertyDamage.Next do
   From a journal, generation runs again against its entries: a stored value
   that still fits is kept, and a stored pick that is no longer offered
   withdraws its slot. A journal recorded on a different spec list raises
-  `PropertyDamage.Next.ModelChangedError`.
+  `PropertyDamage.Next.ModelChangedError`, and so does a journal that
+  records, for a leaf outside the lanes, an outcome index outside the
+  outcomes the simulator now lists for it (see `outcomes/1`).
 
   A journal records the number of slots its plan had, and a plan rebuilt
   from it has that many slots.
@@ -148,7 +162,20 @@ defmodule PropertyDamage.Next do
   of an earlier step of its own lane, never one of the other lane. Every
   leaf of a lane step is a point of the schedule, a step without leaves
   being its one leaf, and so is each yield of a leaf; the kind of schedule
-  depends on the model (see `PropertyDamage.Next.Plan`). Rebuilding a plan
+  depends on the model (see `PropertyDamage.Next.Plan`). Once the schedule
+  is drawn, PD predicts the lane leaves again in the order they complete
+  when no leaf yields, starting from the predicted state after the prefix,
+  so a leaf's prediction reads the state the other lane's earlier leaves
+  left. This draws nothing and asks no `when:` again: the commands, the
+  entries sent and the schedule stay as each lane drew them, and only the
+  plan's `predicted` events of the lane leaves change. A lane leaf whose
+  command or assigns name a value (a placeholder of an `external()` field)
+  that the earlier leaf of its lane that mints it does not mint in that
+  order is skipped: it has no predicted events, and a later leaf that
+  names a value of a skipped leaf is skipped too. A refund id, say, that a
+  lane drew while predicting its refund booked, where the other lane's
+  refund, run first, leaves too little and the refund is predicted
+  refused. Rebuilding a plan
   of a model with alternatives from a two-lane journal that holds a
   schedule entry of a whole step, as PD wrote before each leaf had its own
   points, raises `ArgumentError`.
@@ -248,8 +275,7 @@ defmodule PropertyDamage.Next do
   `PropertyDamage.Next.Failure`). This finds a fault the model holds no
   check for, as long as the simulator predicts the events that show it;
   when the predicted and the real events differ, either the system or the
-  simulator is wrong. A leaf whose call fails is not compared, and leaves
-  inside lanes are not compared yet.
+  simulator is wrong. A leaf whose call fails is not compared.
 
   A simulator may list several outcomes for a command with `outcomes/1`.
   The plan predicts the outcome the leaf assumes, the first listed unless
@@ -264,12 +290,10 @@ defmodule PropertyDamage.Next do
   counts once against `:max_plans` and has the same `:max_steps` slots.
   When the real events match no listed outcome, the leaf fails with
   `{:events_differ, leaf_key, predicted, real}`, `predicted` being the
-  outcome PD assumed. A leaf whose call fails takes no other outcome. A
-  model whose simulator returns `outcomes/1` runs with one lane only: a
-  plan with two lanes in which a leaf's simulator returns it raises
-  `ArgumentError` when the plan is built, before any of its leaves runs.
-  The check sits where generation meets the simulator's answer, so the
-  plans built before the first such plan have already run.
+  outcome PD assumed. A leaf whose call fails takes no other outcome. The
+  same holds inside the lanes: the rebuilt plan keeps the schedule as run
+  and, in both lanes, the leaves already sent, so a replay of the journal
+  as run runs the same order.
 
   With `lanes: 2`, the prefix steps run first, each to completion, and
   then the two lanes' steps run interleaved as the plan's schedule says,
@@ -278,11 +302,37 @@ defmodule PropertyDamage.Next do
   leaf and the point that resumes it; each leaf may yield at most
   `:yields` times. A leaf's events fold, and the checks run, when it
   completes, so leaves of the two lanes fold in the order they complete.
-  The checks see the real events only; a model meant for lanes states
-  bounds over the folded state rather than comparing a step with its
-  lane's prediction. The comparison covers the leaves of the prefix; the
-  leaves inside the lanes are not compared yet, since each lane is
-  predicted as if the other did not run.
+  The comparison covers every leaf, those inside the lanes included: a
+  lane leaf is compared with the events predicted for it in the order the
+  lane leaves complete when no leaf yields, from the predicted state after
+  the prefix (see `plan/3`). So the simulator must predict every command
+  of a lane in every state the other lane's leaves can leave: a simulator
+  that predicts a refund booked without looking at what the other lane
+  refunded fails a correct system.
+
+  Two lane leaves overlap when one started before the other finished: a
+  leaf yields and the other lane runs inside it. PD then considers every
+  sequential order of the lane leaves that keeps each lane's own order and
+  the real order of the leaves that did not overlap. After each lane leaf
+  completes, PD drops the orders whose predictions do not explain the real
+  events so far, by the comparison above, an order explaining a leaf whose
+  simulator listed outcomes when one of them matches; later leaves are
+  predicted once per order still standing, each from that order's state.
+  A leaf of the other lane that is still open when a leaf completes may
+  have taken effect first, so the orders place it there too, and its real
+  events are checked when it completes. The run fails at the leaf where no
+  order is left, with `{:events_differ, leaf_key, predicted, real}`:
+  `predicted` comes from the first order PD tried at the leaf, which
+  explains every other lane leaf that had completed, and
+  `PropertyDamage.Next.Failure.format/1` says how many orders PD tried at
+  the leaf and which one the prediction comes from. A plan without overlap has one order, the
+  one `plan/3` predicted, and calls no simulator while it runs.
+
+  A lane leaf that names a value its lane did not mint is skipped, as
+  `plan/3` describes: it is not sent, not compared and predicts nothing,
+  and the run report counts it. After an overlap, when more than one order
+  may stand, it is sent if the real events of the leaf that mints the
+  value hold it, and skipped otherwise.
 
   Returns `{:ok, report}` when every plan passed, or
   `{:error, %PropertyDamage.Next.Failure{}}` for the first plan that
@@ -295,8 +345,9 @@ defmodule PropertyDamage.Next do
   StreamData generator it cannot fit (see `PropertyDamage.Next.Engine`; a
   warning names each site once per run), the specs each layer changed, the
   specs the search never drew, per target, how many leaves set each
-  assign and how often the adapter acknowledged it, and per listed
-  outcome how many compared leaves matched it.
+  assign and how often the adapter acknowledged it, per listed
+  outcome how many compared leaves matched it, and per command how many
+  lane leaves were skipped.
   `PropertyDamage.Next.Report.format/1` renders it as text.
 
   A run whose plans all passed still fails in two cases, each a
@@ -411,7 +462,7 @@ defmodule PropertyDamage.Next do
     ignored = ignored!(opts[:ignored_assigns], specs)
     projections = Checks.load!(model)
     table = AssignCounts.new()
-    execution_opts = [ignored: ignored, rebuild: &build(model, specs, &1, plan_opts)]
+    execution_opts = execution_opts(model, specs, ignored, plan_opts)
 
     try do
       searched =
@@ -456,7 +507,8 @@ defmodule PropertyDamage.Next do
       drawn: MapSet.new(),
       eligible: MapSet.new(),
       withdrawn: [],
-      outcomes: %{}
+      outcomes: %{},
+      skipped: %{}
     }
 
     Enum.reduce_while(1..max_plans, seen, fn number, before ->
@@ -475,7 +527,16 @@ defmodule PropertyDamage.Next do
               do: drawn,
               else: model |> trace(specs, ran.plan.journal, plan_opts) |> elem(1)
 
-          {:halt, {%{plan: ran.plan, drawn: drawn, step: step, reason: reason, sent: sent}, seen}}
+          found = %{
+            plan: ran.plan,
+            drawn: drawn,
+            step: step,
+            reason: reason,
+            sent: sent,
+            orders: ran.orders
+          }
+
+          {:halt, {found, seen}}
       end
     end)
   end
@@ -490,7 +551,11 @@ defmodule PropertyDamage.Next do
         do: seen,
         else: observe(%{seen | withdrawn: before.withdrawn}, ran.plan, number)
 
-    %{seen | outcomes: Enum.reduce(ran.outcomes, seen.outcomes, &count_outcomes/2)}
+    %{
+      seen
+      | outcomes: Enum.reduce(ran.outcomes, seen.outcomes, &count_outcomes/2),
+        skipped: Enum.reduce(ran.skipped, seen.skipped, &Map.update(&2, &1, 1, fn n -> n + 1 end))
+    }
   end
 
   # One compared leaf whose simulator listed outcomes: a row for each
@@ -526,7 +591,10 @@ defmodule PropertyDamage.Next do
 
   defp finish({found, seen}, ctx) when is_map(found) do
     base = report(seen, ctx)
-    build = &trace(ctx.model, ctx.specs, &1, ctx.plan_opts)
+    # A candidate's edit can leave a leaf fewer listed outcomes than the
+    # journal records for it: the rebuild assumes the first and drops the
+    # entry rather than raise (see `plan/3`).
+    build = &trace(ctx.model, ctx.specs, &1, rebuild_opts(ctx.plan_opts))
 
     {final, runs, ended, dropped, warned} =
       if ctx.shrink do
@@ -581,7 +649,11 @@ defmodule PropertyDamage.Next do
         |> Enum.sort_by(&elem(&1, 0))
         |> Enum.map(fn {{command, outcome}, %{events: events, count: count}} ->
           %{command: command, outcome: outcome, events: events, count: count}
-        end)
+        end),
+      skipped:
+        seen.skipped
+        |> Enum.sort()
+        |> Enum.map(fn {command, count} -> %{command: command, count: count} end)
     }
   end
 
@@ -617,7 +689,7 @@ defmodule PropertyDamage.Next do
     slot = {__MODULE__, :warned, make_ref()}
     sent_slot = {__MODULE__, :sent, make_ref()}
     Process.put(slot, {warned, 0})
-    Process.put(sent_slot, %{plan_id(found.plan) => found.sent})
+    Process.put(sent_slot, %{plan_id(found.plan) => {found.sent, found.orders}})
 
     build = fn journal ->
       {plan, drawn} = build_counting(build, journal, slot)
@@ -629,7 +701,11 @@ defmodule PropertyDamage.Next do
     execute = fn plan ->
       case execute.(plan) do
         {:error, step, reason, sent, ran} ->
-          Process.put(sent_slot, Map.put(Process.get(sent_slot), plan_id(ran.plan), sent))
+          sent_slot
+          |> Process.get()
+          |> Map.put(plan_id(ran.plan), {sent, ran.orders})
+          |> then(&Process.put(sent_slot, &1))
+
           {:error, step, reason, ran.plan}
 
         {:ok, _ran} ->
@@ -639,7 +715,8 @@ defmodule PropertyDamage.Next do
 
     try do
       {final, runs, ended} = Shrinker.search(found, build, execute, max_shrink_runs)
-      final = Map.put(final, :sent, Map.get(Process.get(sent_slot), plan_id(final.plan)))
+      {sent, orders} = Map.get(Process.get(sent_slot), plan_id(final.plan), {nil, nil})
+      final = Map.merge(final, %{sent: sent, orders: orders})
       {warned, dropped} = Process.get(slot)
       {final, runs, ended, dropped, warned}
     after
@@ -684,8 +761,9 @@ defmodule PropertyDamage.Next do
 
   The plan is built as `plan/3` rebuilds it, so a journal saved from a
   failure gives back the failing plan. A journal recorded on a different
-  spec list raises `PropertyDamage.Next.ModelChangedError` before the
-  adapter is called. Returns `{:ok, %{plans: 1, kept: kept, journal:
+  spec list, or one that records an outcome index the simulator no longer
+  lists (see `outcomes/1`), raises `PropertyDamage.Next.ModelChangedError`
+  before the adapter is called. Returns `{:ok, %{plans: 1, kept: kept, journal:
   journal}}` or `{:error, %PropertyDamage.Next.Failure{}}` with
   `plan_number` 1. `kept` in either lists the plan's kept sites, as for
   `run/1`.
@@ -716,7 +794,9 @@ defmodule PropertyDamage.Next do
   of a whole step raises `ArgumentError`, as for `plan/3`.
 
   The replay compares each leaf's events with the prediction as `run/1`
-  does, so a journal saved from a failure with
+  does, overlapping lane leaves judged against every order they could
+  have taken effect in, and it skips the same lane leaves the run skipped,
+  writing nothing new in the journal. So a journal saved from a failure with
   `{:events_differ, leaf_key, predicted, real}` replays to that failure
   against a system that answers the same way.
   """
@@ -744,17 +824,33 @@ defmodule PropertyDamage.Next do
     plan = build(model, specs, journal, plan_opts)
     kept = warn(plan.kept, [])
     projections = Checks.load!(model)
-    execution_opts = [ignored: ignored, rebuild: &build(model, specs, &1, plan_opts)]
+    execution_opts = execution_opts(model, specs, ignored, plan_opts)
 
     case Execution.as_run(plan, adapter, validated[:config], projections, execution_opts) do
       {:ok, ran} ->
         {:ok, %{plans: 1, kept: warn(ran.plan.kept, kept), journal: ran.plan.journal}}
 
       {:error, step, reason, sent, ran} ->
-        found = %{plan: ran.plan, step: step, reason: reason, sent: sent}
+        found = %{plan: ran.plan, step: step, reason: reason, sent: sent, orders: ran.orders}
         {:error, %{failure(found, 1, found, 0, 0) | kept: warn(ran.plan.kept, kept)}}
     end
   end
+
+  # What an execution needs from generation: a function that rebuilds a
+  # plan from a journal, after a leaf took another listed outcome, and one
+  # that predicts a lane leaf in an order of the lane leaves that is not the
+  # plan's, after leaves of the two lanes overlapped.
+  defp execution_opts(model, specs, ignored, plan_opts) do
+    [
+      ignored: ignored,
+      rebuild: &build(model, specs, &1, rebuild_opts(plan_opts)),
+      predict: &Generation.predict_leaf(model, &1, &2, &3)
+    ]
+  end
+
+  # The options of a rebuild from a journal the engine wrote: a shrink
+  # candidate, or the journal as run after a leaf took another outcome.
+  defp rebuild_opts(plan_opts), do: Keyword.put(plan_opts, :stale_outcomes, :first)
 
   # The `:ignored_assigns` option: a list of keys, each set by some spec.
   defp ignored!(keys, specs) do
@@ -811,6 +907,7 @@ defmodule PropertyDamage.Next do
       step: final.step,
       reason: final.reason,
       sent_assigns: final.sent,
+      orders: final.orders,
       shrink_runs: runs,
       shrink_dropped: dropped,
       original: %{

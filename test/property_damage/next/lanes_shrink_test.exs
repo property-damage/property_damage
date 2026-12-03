@@ -11,6 +11,12 @@ defmodule PropertyDamage.Next.LanesShrinkTest do
   # [1, 2], and [0, 0] passes: both checks must run before either apply.
   # Lowering one value at a time from a failing schedule ends at [0, 1] or
   # [1, 0]; it ends at [0, 1] whenever v1 starts at 0.
+  #
+  # Every lane leaf is compared with its prediction before the checks run,
+  # so a seeded overdraw shows first as a withdrawal whose real balance is
+  # negative, which no order of the lane leaves predicts. Each such failure
+  # is checked against the overdraw check too: folded over the real events
+  # of the same plan, `never_overdrawn` still fails.
   use ExUnit.Case, async: true
 
   @moduletag timeout: 300_000
@@ -18,7 +24,74 @@ defmodule PropertyDamage.Next.LanesShrinkTest do
   alias PropertyDamage.Next
   alias PropertyDamage.Next.Engine.{Native, StreamDataSource}
   alias PropertyDamage.Next.Test.Lanes
-  alias PropertyDamage.Next.Test.Lanes.{Adapter, Deposit, OnceModel, Withdraw}
+  alias PropertyDamage.Next.Test.Lanes.{Adapter, Balance, Deposit, OnceModel, Withdraw}
+  alias PropertyDamage.Next.Test.Lanes.Events.Withdrew
+
+  defmodule Recording do
+    @moduledoc false
+    # The lane adapter, telling the process named by the config key `:test`
+    # the events of each leaf as it completes.
+    @behaviour PropertyDamage.Next.Adapter
+
+    alias PropertyDamage.Next.Test.Lanes.Adapter
+
+    @impl true
+    def setup(config, runtime), do: Adapter.setup(config, runtime)
+
+    @impl true
+    def teardown(context), do: Adapter.teardown(context)
+
+    @impl true
+    def execute(command, assigns, context),
+      do: told(Adapter.execute(command, assigns, context), context)
+
+    defp told({:yield, continuation}, context),
+      do: {:yield, fn -> told(continuation.(), context) end}
+
+    defp told({:ok, events} = answer, context) do
+      send(context.config.test, {:answered, events})
+      answer
+    end
+
+    defp told(answer, _context), do: answer
+  end
+
+  # A withdrawal of a lane whose real balance is negative, the difference
+  # the comparison finds before the overdraw check runs.
+  defp overdrawn_difference?(
+         {:events_differ, {lane, _slot}, _predicted, [%Withdrew{balance: balance}]}
+       ),
+       do: lane in [1, 2] and balance < 0
+
+  defp overdrawn_difference?(_reason), do: false
+
+  # The overdraw check on the real events of the failure's plan, replayed
+  # and folded in the order the leaves completed.
+  defp overdraw_check_fails?(failure, config, engine) do
+    Next.replay(failure.journal,
+      model: OnceModel,
+      adapter: Recording,
+      config: Map.put(config, :test, self()),
+      engine: engine
+    )
+
+    state = Enum.reduce(answered([]), Balance.init(), &Balance.apply(&2, &1))
+
+    try do
+      Balance.never_overdrawn(state, nil)
+      false
+    rescue
+      PropertyDamage.CheckFailed -> true
+    end
+  end
+
+  defp answered(acc) do
+    receive do
+      {:answered, events} -> answered(acc ++ events)
+    after
+      0 -> acc
+    end
+  end
 
   @once [
     model: OnceModel,
@@ -36,14 +109,12 @@ defmodule PropertyDamage.Next.LanesShrinkTest do
   defp all_zero?(schedule),
     do: schedule |> Map.values() |> List.flatten() |> Enum.all?(&(&1 == 0))
 
-  defp check_class({:check, name, _message}), do: {:check, name}
-
   for engine <- [Native, StreamDataSource] do
     @engine engine
 
     if engine == StreamDataSource, do: @tag(:patched_stream_data)
 
-    test "a schedule value the race does not need is lowered, to a smallest failing schedule, on #{inspect(engine)}" do
+    test "a schedule value the race does not need is lowered, to a smallest failing schedule, the race showing as a negative balance no order of the lanes predicts, on #{inspect(engine)}" do
       results =
         for seed <- 1..20 do
           config = %{bug: :race}
@@ -62,8 +133,10 @@ defmodule PropertyDamage.Next.LanesShrinkTest do
                    %{key: {2, 1}, command: %Withdraw{amount: 1}}
                  ] = Enum.sort_by(failure.plan.steps, & &1.key)
 
-          assert check_class(failure.reason) == {:check, :never_overdrawn}
-          assert check_class(failure.original.reason) == {:check, :never_overdrawn}
+          assert {seed, overdrawn_difference?(failure.reason)} == {seed, true}
+          assert {seed, overdrawn_difference?(failure.original.reason)} == {seed, true}
+          assert {seed, overdraw_check_fails?(failure, config, @engine)} == {seed, true}
+          assert {seed, overdraw_check_fails?(failure, %{}, @engine)} == {seed, false}
 
           # No value rose, the final schedule is one from which lowering any
           # one value passes, and a start at v1 = 0 ends at the smallest.
@@ -111,12 +184,16 @@ defmodule PropertyDamage.Next.LanesShrinkTest do
 
     if engine == StreamDataSource, do: @tag(:patched_stream_data)
 
-    test "a failure one lane reaches alone shrinks to one lane or to a schedule of zeros, on #{inspect(engine)}" do
+    test "a failure one lane reaches alone, a negative balance its prediction does not hold, shrinks to one lane or to a schedule of zeros, on #{inspect(engine)}" do
       for seed <- 1..10 do
-        assert {:error, failure} =
-                 Next.run(@once ++ [seed: seed, engine: @engine, config: %{bug: :full_twice}])
+        config = %{bug: :full_twice}
 
-        assert check_class(failure.reason) == {:check, :never_overdrawn}
+        assert {:error, failure} =
+                 Next.run(@once ++ [seed: seed, engine: @engine, config: config])
+
+        assert {seed, overdrawn_difference?(failure.reason)} == {seed, true}
+        assert {seed, overdraw_check_fails?(failure, config, @engine)} == {seed, true}
+        assert {seed, overdraw_check_fails?(failure, %{}, @engine)} == {seed, false}
         schedule = Lanes.get(failure.plan, :schedule)
         lanes = lanes_with_steps(failure.plan)
 

@@ -1,6 +1,6 @@
 # DR-076: A Step Spec May Hold Alternatives, and `rewrite/2` Is the One Operation That Changes Specs
 
-**Status:** Accepted. Amends DR-070. Amended by DR-082: `transform/2` is removed, so `rewrite/2` is the only operation that changes specs and records a function in `history`. Amended by DR-083: every `when:`, `fields:` and `shared:` function receives one `PropertyDamage.Next.Scope`, so decision 10 is replaced; `Command.event/3` and `event?/3` replace `event/2`; an entry also takes `when:`, a gate, and `as:` takes any term.
+**Status:** Accepted. Amends DR-070. Amended by DR-082: `transform/2` is removed, so `rewrite/2` is the only operation that changes specs and records a function in `history`. Amended by DR-083: every `when:`, `fields:` and `shared:` function receives one `PropertyDamage.Next.Scope`, so decision 10 is replaced; `Command.event/3` and `event?/3` replace `event/2`; an entry also takes `when:`, a gate, and `as:` takes any term. Amended by DR-087: a `fields:` value given to `merge/2` composes with the one already set, each side resolved and the later keys winning, so decision 8's replacement of a non-map value no longer holds.
 **Date:** 2026-12-01
 
 ## Context

@@ -345,8 +345,12 @@ defmodule PropertyDamage.Next.StepSpec do
   name to value or generator, or a function of one argument, the
   `PropertyDamage.Next.Scope` of the place where the spec is drawn. PD
   hands it to the command's `generator/2`,
-  which merges it over its own map. A map merges into a map the spec already
-  has; any other value replaces the earlier one. A key that is not a field of
+  which merges it over its own map. A `fields:` value composes with the one
+  the spec already has: each side is resolved, a map as it is and a
+  function called with the scope, and the later side's keys win, while the
+  earlier keys it does not name stay. Two maps merge at once into a map;
+  with a function on either side, the spec holds a function of the scope
+  that resolves and merges both sides at each draw. A key that is not a field of
   the command's struct raises, and so does `fields:` on a command module that
   defines `generator/1`. `assigns:` is a map from key to generator or mint
   marker, or a function of the drawn command that returns such a map. A map
@@ -375,11 +379,64 @@ defmodule PropertyDamage.Next.StepSpec do
               "cannot be set on it; define generator/2 to receive them"
     end
 
-    %{spec | fields: combine_fields(spec.fields, fields!(value, module, place))}
+    %{spec | fields: combine_fields(spec.fields, fields!(value, module, place), module)}
   end
 
-  defp combine_fields(%{} = earlier, %{} = later), do: Map.merge(earlier, later)
-  defp combine_fields(_earlier, later), do: later
+  # Two maps merge at once. With a function on either side, the result is a
+  # function of the scope that resolves both sides at each draw and merges
+  # them, the later keys winning. Called with the private tag
+  # `{StepSpec, :sides}` instead of a scope, it answers its two sides, so
+  # `written_fields/3` can tell the keys a function wrote from those a map
+  # wrote.
+  defp combine_fields(nil, later, _module), do: later
+  defp combine_fields(%{} = earlier, %{} = later, _module), do: Map.merge(earlier, later)
+
+  defp combine_fields(earlier, later, module) do
+    fn
+      {__MODULE__, :sides} -> {earlier, later}
+      scope -> scope |> merge_written(earlier, later, module) |> elem(0)
+    end
+  end
+
+  @doc false
+  # The fields `fields` writes at a draw with `scope`, as `generator/2`
+  # receives them, and the part of them that a function returned: a map
+  # writes its keys and computes none; a function computes all it writes; a
+  # merged value writes both sides, the later keys winning, and computes the
+  # keys whose winning side computed them. Each key must be a field of
+  # `module`'s struct.
+  @spec written_fields(map() | (Scope.t() -> map()) | nil, Scope.t(), module()) ::
+          {map(), map()}
+  def written_fields(nil, _scope, _module), do: {%{}, %{}}
+  def written_fields(%{} = fields, _scope, module), do: {field_keys!(fields, module), %{}}
+
+  def written_fields(fun, scope, module) when is_function(fun, 1) do
+    case sides(fun) do
+      {earlier, later} ->
+        merge_written(scope, earlier, later, module)
+
+      nil ->
+        written = field_keys!(fun.(scope), module)
+        {written, written}
+    end
+  end
+
+  defp merge_written(scope, earlier, later, module) do
+    {earlier_written, earlier_computed} = written_fields(earlier, scope, module)
+    {later_written, later_computed} = written_fields(later, scope, module)
+
+    {Map.merge(earlier_written, later_written),
+     earlier_computed |> Map.drop(Map.keys(later_written)) |> Map.merge(later_computed)}
+  end
+
+  # The two sides of a merged `fields:` function, or nil for any other
+  # function: only `combine_fields/3` makes a function of this module that a
+  # spec holds in `fields`.
+  defp sides(fun) do
+    if Function.info(fun, :module) == {:module, __MODULE__} and
+         Function.info(fun, :type) == {:type, :local},
+       do: fun.({__MODULE__, :sides})
+  end
 
   defp fields!(value, module, _place) when is_map(value) and not is_struct(value),
     do: field_keys!(value, module)

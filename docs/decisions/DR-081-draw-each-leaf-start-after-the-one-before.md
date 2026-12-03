@@ -1,6 +1,6 @@
 # DR-081: In Two Lanes, Each Leaf of a Lane-1 Step Starts No Earlier Than the Leaf Before It
 
-**Status:** Accepted. Amends DR-080: the ranges of decision 4 are replaced for the first point of every leaf after a step's first.
+**Status:** Accepted. Amends DR-080: the ranges of decision 4 are replaced for the first point of every leaf after a step's first. Amended by DR-087: once a lane-2 leaf took another listed outcome, a lane-1 offset stored past the last point of a lane-2 step at or after that leaf's slot is kept as stored rather than fitted.
 **Date:** 2026-12-02
 
 ## Context

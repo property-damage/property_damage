@@ -1,10 +1,10 @@
 defmodule PropertyDamage.Next.EventsComparedAlwaysTest do
-  # PD compares every leaf outside the lanes with its prediction, with no
-  # option to turn it on or off: the count of events, the module at each
-  # position, then every field. `compare_events:` is not an option of
-  # `run/1` or `replay/2`, and passing it raises as any unknown key does.
-  # A leaf inside a lane is not compared, and a leaf whose adapter call
-  # fails fails with that call's reason.
+  # PD compares every leaf with its prediction, inside the lanes as in the
+  # prefix, with no option to turn it on or off: the count of events, the
+  # module at each position, then every field. `compare_events:` is not an
+  # option of `run/1` or `replay/2`, and passing it raises as any unknown
+  # key does. A leaf whose adapter call fails fails with that call's
+  # reason.
   #
   # One ping service answers every ping with `%Pinged{n: n, echo: n}`. Each
   # model differs from the others only in its simulator, so each fault is a
@@ -208,18 +208,26 @@ defmodule PropertyDamage.Next.EventsComparedAlwaysTest do
     end
   end
 
-  describe "the leaves that are not compared" do
-    test "a wrong prediction inside a lane does not fail; in the prefix it does" do
+  describe "lanes" do
+    test "a wrong prediction inside a lane fails at the first lane leaf, as in the prefix" do
       lanes = [lanes: 2, lane_steps: 2, max_steps: 0, config: %{recorder: self()}]
 
       for seed <- 1..5 do
-        assert {:ok, %{plans: 1}} = run(:field, [seed: seed] ++ lanes)
-        assert length(calls()) == 4
+        assert {:error, %Failure{step: {lane, _slot} = step} = failure} =
+                 run(:field, [seed: seed] ++ lanes)
+
+        assert lane in [1, 2]
+        assert {:events_differ, ^step, predicted, [%Pinged{n: n, echo: n}]} = failure.reason
+        assert predicted == Map.fetch!(failure.plan.predicted, step)
+        assert kind(failure.reason) == :fields
+        assert [_] = calls()
       end
 
       assert_differs(run(:field), :fields)
     end
+  end
 
+  describe "the leaves that are not compared" do
     test "a leaf whose adapter call fails fails with that call's reason, not a difference" do
       assert {:error, %Failure{step: {0, 1}, reason: {:adapter_error, :refused}}} =
                run(:field, config: %{refuse: true})

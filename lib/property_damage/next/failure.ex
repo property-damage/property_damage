@@ -27,8 +27,17 @@ defmodule PropertyDamage.Next.Failure do
   `PropertyDamage.external()` included. `predicted` holds the events as
   `PropertyDamage.Next.Plan` records them, placeholders and mint markers
   included, and `real` the events the adapter answered. For a step without
-  leaves, `leaf_key` is the step's key. Leaves inside lanes are not
-  compared yet.
+  leaves, `leaf_key` is the step's key. A leaf inside a lane is compared
+  with the events predicted in the order the lane leaves run.
+
+  `orders` is `nil` unless leaves of the two lanes overlapped and no order
+  in which they could have taken effect explains the failing leaf (see
+  `PropertyDamage.Next.run/1`). Then it is `%{count: n, order: keys}`: `n`
+  is the number of orders PD tried at the failing leaf, and `keys` the
+  lane leaves, in order, of the order whose prediction `reason` holds: the
+  first order PD tried there, which explains every other lane leaf that
+  had completed. It may hold the other lane's leaf still open, where that
+  leaf took effect in the order.
 
   `sent_assigns` is the assigns map the adapter received for the failing
   leaf, placeholders and mint markers made concrete, when that leaf
@@ -76,6 +85,7 @@ defmodule PropertyDamage.Next.Failure do
     :report,
     :shrink_ended,
     :sent_assigns,
+    :orders,
     withdrawn: [],
     shrink_runs: 0,
     shrink_dropped: 0,
@@ -103,6 +113,7 @@ defmodule PropertyDamage.Next.Failure do
           shrink_dropped: non_neg_integer(),
           shrink_ended: :cap | :done | nil,
           sent_assigns: map() | nil,
+          orders: %{count: pos_integer(), order: [term()]} | nil,
           kept: [PropertyDamage.Next.Engine.Dependent.site()],
           original: %{
             plan: PropertyDamage.Next.Plan.t(),
@@ -130,7 +141,12 @@ defmodule PropertyDamage.Next.Failure do
   these lines. For a leaf whose simulator listed more than one outcome
   with `PropertyDamage.Next.outcomes/1`, the next line says: "The
   simulator listed N outcomes for this leaf and the real events match none
-  of them; the predicted events above are the outcome PD assumed." Then
+  of them; the predicted events above are the outcome PD assumed." When
+  `orders` is set, two lines follow: one saying that commands of the two
+  parallel lanes ran at the same time, that PropertyDamage tried each of
+  the `n` orders in which they could have taken effect and that none
+  explains the real events, and naming the order the predicted events
+  come from; then that order's leaf keys. Then
   comes one line per step of the final plan, its key and
   its drawn command. Below a step with
   leaves, one line per leaf in the order they run, indented further, gives
@@ -152,6 +168,7 @@ defmodule PropertyDamage.Next.Failure do
 
     ([first_line(failure)] ++
        difference(failure) ++
+       orders(failure.orders) ++
        ["Steps"] ++ steps ++ ["Shrink runs: #{failure.shrink_runs}"] ++ notice(failure))
     |> Enum.map_join(&(&1 <> "\n"))
   end
@@ -204,6 +221,25 @@ defmodule PropertyDamage.Next.Failure do
         []
     end
   end
+
+  # Leaves of the two lanes overlapped, and no order in which they could
+  # have taken effect explains the real events.
+  defp orders(%{count: count, order: order}) do
+    [
+      "Commands of the two lanes, the two sequences of commands PropertyDamage runs in " <>
+        "parallel, ran at the same time: one started before another finished. So " <>
+        "PropertyDamage tried each order in which they could have taken effect, " <>
+        "#{count_text(count)} at this command, and none of them explains the real events " <>
+        "the system returned. The predicted events above come from the first of those " <>
+        "orders, which explains every other command that had answered:",
+      "  " <> Enum.map_join(order, ", ", &inspect/1)
+    ]
+  end
+
+  defp orders(nil), do: []
+
+  defp count_text(1), do: "1 order"
+  defp count_text(count), do: "#{count} orders"
 
   defp notice(%__MODULE__{shrink_ended: :cap, shrink_runs: runs}),
     do: ["Shrinking stopped at #{runs} runs (max_shrink_runs). The plan may shrink further."]

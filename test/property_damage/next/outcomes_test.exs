@@ -20,7 +20,6 @@ defmodule PropertyDamage.Next.OutcomesTest do
   alias PropertyDamage.Next.{Command, Failure, Journal, StepSpec}
 
   @format :property_damage_next_journal
-  @phrase "outcomes inside lanes are not supported yet"
 
   defmodule Yes do
     @moduledoc false
@@ -591,24 +590,17 @@ defmodule PropertyDamage.Next.OutcomesTest do
       def command_sequence_projection, do: T.Nos
     end
 
-    test "a two-lane plan of a model with outcomes raises in plan/3, run/1 and replay/2 before any leaf runs" do
+    test "a two-lane plan of a model with outcomes builds in plan/3, runs in run/1 and replays in replay/2" do
       model = model(Two)
       lanes = [max_steps: 2, lanes: 2]
 
-      messages = [
-        message_of(fn -> Next.plan(model, 1, lanes) end),
-        message_of(fn -> run(model, :yes, 1, lanes) end),
-        message_of(fn ->
-          replay(model, Next.plan(TwinModel, 1, lanes).journal, :yes)
-        end)
-      ]
+      plan = Next.plan(model, 1, lanes)
+      in_lane? = fn {lane, _slot} -> lane in [1, 2] end
+      assert Enum.any?(Map.keys(plan.outcomes), in_lane?)
 
-      for message <- messages do
-        assert message =~ inspect(model)
-        assert message =~ @phrase
-      end
-
-      assert service_calls() == []
+      assert {:ok, _report} = run(model, :yes, 1, lanes)
+      assert {:ok, _result} = replay(model, Next.plan(TwinModel, 1, lanes).journal, :yes)
+      assert service_calls() != []
     end
 
     test "control: the same model runs with one lane" do

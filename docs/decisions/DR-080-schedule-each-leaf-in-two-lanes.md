@@ -1,6 +1,6 @@
 # DR-080: In Two Lanes, Each Leaf of a Step Is a Point of the Schedule
 
-**Status:** Accepted. Amends DR-078: the decision that a lane step with leaves runs as one unit is replaced.
+**Status:** Accepted. Amends DR-078: the decision that a lane step with leaves runs as one unit is replaced. Amended by DR-087: every lane leaf is compared with its prediction in the order the lane leaves run, so the last sentence of decision 6 no longer holds.
 **Date:** 2026-12-02
 
 ## Context

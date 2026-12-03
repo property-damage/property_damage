@@ -162,9 +162,8 @@ defmodule Corpus.Next.Express.Functions do
 
   @doc """
   Any refund may go the express way. An entry of a split names its fields
-  with a function, which a fields: map given to `StepSpec.merge/2` would
-  replace, so the function is wrapped to add the express field to what it
-  returns.
+  with a function, and this wraps that function to add the express field
+  to what it returns.
   """
   def express(%StepSpec{command: Refund, fields: fields} = spec) when is_function(fields, 1),
     do:

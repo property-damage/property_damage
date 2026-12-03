@@ -94,6 +94,43 @@ defmodule PropertyDamage.Next.FieldsFunctionDependentStreamDataTest do
     def steps, do: StepSpec.normalize([{ViaFields, fields: %{amount: StreamData.integer(1..9)}}])
   end
 
+  defmodule MergedModel do
+    @moduledoc false
+    # A fields: map merged over a fields: function, and the reverse: the
+    # map's StreamData generator wins its key.
+    use ModelBase
+
+    def steps do
+      map = %{amount: StreamData.integer(1..9)}
+      function = fn %{state: s} -> %{amount: StreamData.integer(1..s.top)} end
+
+      [ViaFields, ViaFields]
+      |> StepSpec.normalize()
+      |> Enum.with_index()
+      |> Enum.map(fn
+        {spec, 0} -> spec |> StepSpec.merge(fields: function) |> StepSpec.merge(fields: map)
+        {spec, 1} -> spec |> StepSpec.merge(fields: map)
+      end)
+    end
+  end
+
+  defmodule MergedFunctionModel do
+    @moduledoc false
+    # A fields: function merged over a fields: map: the function's StreamData
+    # generator wins its key.
+    use ModelBase
+
+    def steps do
+      [ViaFields]
+      |> StepSpec.normalize()
+      |> Enum.map(fn spec ->
+        spec
+        |> StepSpec.merge(fields: %{amount: StreamData.integer(1..9)})
+        |> StepSpec.merge(fields: fn %{state: s} -> %{amount: StreamData.integer(1..s.top)} end)
+      end)
+    end
+  end
+
   defmodule StubbornModel do
     @moduledoc false
     use ModelBase
@@ -158,5 +195,16 @@ defmodule PropertyDamage.Next.FieldsFunctionDependentStreamDataTest do
       assert plan.kept == [], inspect({model, mode})
       assert warnings(log) == 0, inspect({model, mode})
     end
+  end
+
+  test "merged fields: the side that wins a key decides, a map's generator left as it is, a function's kept" do
+    {map_wins, map_log} = with_own_log(fn -> plan(MergedModel, :warn) end)
+    {function_wins, function_log} = with_own_log(fn -> plan(MergedFunctionModel, :warn) end)
+
+    assert map_wins.steps != []
+    assert map_wins.kept == []
+    assert warnings(map_log) == 0
+    assert function_wins.kept == [@fields_site]
+    assert warnings(function_log) == 1
   end
 end

@@ -46,20 +46,17 @@ defmodule PropertyDamage.Next.Plan do
   leaf of a step with leaves (see `PropertyDamage.Next.Step`), and the
   step's own key for a step without. Its keys are the leaf keys of the
   plan. Execution stores each leaf's real events under the same key and
-  compares them with these predicted events, except for the leaves of a
-  lane step, which are not compared yet (see `PropertyDamage.Next.run/1`).
-
-  `nullable` holds the placeholders the system may answer `nil` for: those
-  generation put where the simulator's event held
-  `PropertyDamage.maybe_external()`. A real `nil` for any other placeholder
-  differs from its prediction. For a leaf whose simulator listed outcomes,
-  they are those of the outcome the leaf assumes.
+  compares them with these predicted events (see
+  `PropertyDamage.Next.run/1`). In a plan with two lanes, the lane leaves
+  are predicted in the order they complete when no leaf yields, from the
+  predicted state after the prefix, and those are the events held here. A
+  lane leaf that names a value its lane does not mint in that order is
+  skipped, and has no key here (see `PropertyDamage.Next.plan/3`).
 
   `outcomes` maps the key of each leaf whose simulator returned
   `PropertyDamage.Next.outcomes/1` to the outcomes it listed, in the listed
-  order, each as `%{events: events, nullable: placeholders}`: its events as
-  `predicted` holds them, and the placeholders of its own that the system
-  may answer `nil` for. The leaf's entry in `predicted` is the outcome it
+  order, each a map whose `events` are its events as `predicted` holds
+  them. The leaf's entry in `predicted` is the outcome it
   assumes: the one the journal records under `{leaf_key, :outcome}`, the
   first listed when it records none. A leaf whose simulator returned a
   plain list has no key here.
@@ -75,6 +72,9 @@ defmodule PropertyDamage.Next.Plan do
             eligible: [],
             schedule: %{},
             predicted: %{},
+            # The engine's own: the placeholders the system may answer nil
+            # for, those generation put where the simulator's event held
+            # maybe_external(). Documented nowhere and left out of t/0.
             nullable: MapSet.new(),
             outcomes: %{}
 
@@ -88,11 +88,6 @@ defmodule PropertyDamage.Next.Plan do
             {1, pos_integer()} => [non_neg_integer()] | [{non_neg_integer(), non_neg_integer()}]
           },
           predicted: %{term() => [struct()]},
-          nullable: MapSet.t(PropertyDamage.Next.Placeholder.t()),
-          outcomes: %{
-            term() => [
-              %{events: [struct()], nullable: MapSet.t(PropertyDamage.Next.Placeholder.t())}
-            ]
-          }
+          outcomes: %{term() => [%{required(:events) => [struct()], optional(atom()) => term()}]}
         }
 end

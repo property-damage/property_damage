@@ -1,9 +1,9 @@
 # A scheme model and adapter for two lanes of refunds. It drives the same
 # system as `scheme_model.exs`, reuses that file's commands and events, and
 # adds the refusal a lane gets when the other lane refunded first. The
-# projection folds every event and checks a bound over its own state, not
-# the balance each lane predicted, because each lane predicts without
-# knowing what the other lane does.
+# simulator predicts that refusal from the state it is given, which holds
+# the other lane's refunds that ran before, and the projection checks a
+# bound over the events it folds.
 
 Code.require_file("scheme_model.exs", __DIR__)
 
@@ -69,17 +69,25 @@ defmodule Corpus.Next.Scheme.RaceProjection do
 end
 
 defmodule Corpus.Next.Scheme.RaceSimulator do
-  @moduledoc "Predicts each command in its own lane: a refund is accepted."
+  @moduledoc """
+  Predicts a refund accepted when it is at most the payment's balance in the
+  state it is given, and refused otherwise: the other lane's refunds can
+  leave less than a lane's own state allowed.
+  """
   @behaviour PropertyDamage.Model.Simulator
 
   alias Corpus.Next.Scheme.Events.{Paid, Refunded}
+  alias Corpus.Next.Scheme.RaceEvents.RefundRefused
   alias Corpus.Next.Scheme.{Pay, Refund}
 
   @impl true
   def simulate(%Pay{amount: amount}, _state), do: [%Paid{amount: amount}]
 
   def simulate(%Refund{payment_id: id, amount: amount}, state) do
-    [%Refunded{payment_id: id, amount: amount, balance: state.payments[id].expected - amount}]
+    case state.payments[id].expected - amount do
+      balance when balance >= 0 -> [%Refunded{payment_id: id, amount: amount, balance: balance}]
+      _below -> [%RefundRefused{payment_id: id, amount: amount}]
+    end
   end
 
   def simulate(_command, _state), do: []

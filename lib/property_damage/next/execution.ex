@@ -36,9 +36,10 @@ defmodule PropertyDamage.Next.Execution do
   # and the point that resumes it. Each leaf may yield at most `yields`
   # times. A schedule of whole steps, the one a model without alternatives
   # draws, holds one integer per point; it is read as the position it
-  # counts flat, so both kinds run here. A leaf's events fold, and the
-  # checks run with the leaf's command, when it completes, so leaves of two
-  # lanes fold in the order they complete.
+  # counts flat, so both kinds run here. The rule that picks the lane is
+  # the one of `PropertyDamage.Next.Schedule`, shared with generation. A
+  # leaf's events fold, and the checks run with the leaf's command, when it
+  # completes, so leaves of two lanes fold in the order they complete.
   #
   # A completed leaf's real events are first compared with the events the
   # simulator predicted for it: the count, then the module at each
@@ -48,10 +49,21 @@ defmodule PropertyDamage.Next.Execution do
   # resolve differs, and so does one that resolves to `nil` unless the
   # placeholder accepts a real `nil` (see `accepts_nil?/2`). A stamped mint
   # marker equals only the value sent for it; one without a stamp differs.
-  # A difference fails the leaf before its checks run. `compared/3` decides
-  # which leaves are compared: no leaf of a lane step is yet, since each
-  # lane was predicted as if the other did not run, so nothing inside the
-  # lanes is compared. A leaf whose call fails is not compared.
+  # A difference fails the leaf before its checks run. Every completed leaf
+  # is compared. A leaf whose call fails is not compared.
+  #
+  # A lane leaf is judged against the orders of the lane leaves: the
+  # sequential orders of the completed lane leaves that keep each lane's
+  # own order and the real order of the leaves that did not overlap, two
+  # leaves overlapping when one started before the other finished (see
+  # `judge_lane/3`). After each lane leaf completes, the orders whose
+  # predictions do not explain the real events so far are dropped, and the
+  # run fails at the leaf where no order is left. Without an overlap there
+  # is one order, the one generation predicted the lane leaves in (the
+  # order they complete when no leaf yields), and its predictions come from
+  # the plan, so such a run calls no simulator. Any other order predicts
+  # its leaves from its own state, through the `:predict` function the
+  # caller gives.
   #
   # A leaf whose simulator listed outcomes (`Plan.outcomes`) is predicted
   # with the outcome it assumed. When its real events differ from that
@@ -62,14 +74,24 @@ defmodule PropertyDamage.Next.Execution do
   # plan is rebuilt from that journal by the `:rebuild` function the caller
   # gives, and the execution goes on with the rebuilt plan's first leaf not
   # yet sent. No leaf is sent twice. The rebuilt plan must start with the
-  # leaves already sent, with the same keys and commands, and predict the
-  # taken outcome for the leaf; anything else raises. The real events
-  # already stored stay, so a placeholder of a leaf already run resolves as
-  # before. Only a plan with one lane can hold listed outcomes, since
-  # generation refuses them in a plan with two. When the real events match
-  # no listed outcome, the leaf fails with the assumed outcome as its
-  # prediction. `as_run/5` answers the plan as run, and one row per
-  # compared leaf with listed outcomes naming the outcome it matched.
+  # leaves already sent, with the same keys and commands, in the prefix and
+  # in each lane, and a prefix leaf's rebuilt plan must predict the taken
+  # outcome for it; anything else raises. Inside the lanes, an order stands
+  # when some listed outcome explains each of its leaves, and the first
+  # standing order decides the outcome a leaf took; the rebuilt plan's
+  # schedule keeps the positions it had (see `PropertyDamage.Next.Plan`), so
+  # the lanes go on as they ran. The real events already stored stay, so a
+  # placeholder of a leaf already run resolves as before. When the real
+  # events match no listed outcome, the leaf fails with the assumed outcome
+  # as its prediction. `as_run/5` answers the plan as run, one row per
+  # compared leaf with listed outcomes naming the outcome it matched, the
+  # lane leaves skipped, and the orders tried.
+  #
+  # A lane leaf whose command or assigns name a value its lane did not mint
+  # is skipped (`PropertyDamage.Next.Skip`): it takes its turn in the
+  # schedule without a call, and is not compared or folded. While one order
+  # stands and it is the plan's, the plan's predictions decide, as they did
+  # for generation; otherwise the real events of the minting leaf do.
   #
   # Before a leaf reaches the adapter, its command and assigns are made
   # concrete. A placeholder becomes the value the system minted: the field at
@@ -100,6 +122,8 @@ defmodule PropertyDamage.Next.Execution do
     Placeholder,
     Plan,
     Runtime,
+    Schedule,
+    Skip,
     Step
   }
 
@@ -138,11 +162,23 @@ defmodule PropertyDamage.Next.Execution do
   whose simulator listed outcomes, in the order the leaves ran. A row
   names the leaf's command module, the event modules of each listed
   outcome, and the index of the outcome the real events matched, counted
-  from 1, or `nil` when they matched none.
+  from 1, or `nil` when they matched none. `skipped` lists the command
+  module of each lane leaf skipped, in run order. `orders` is `nil` unless
+  lane leaves overlapped and no order explained a leaf: then the number of
+  orders tried at that leaf and the order its prediction came from.
+  `cost` gives, per compared lane leaf in run order, the orders tried and
+  the orders left standing, and the calls made to the `:predict` function.
   """
   @type ran :: %{
           plan: Plan.t(),
-          outcomes: [%{command: module(), listed: [[module()]], index: pos_integer() | nil}]
+          outcomes: [%{command: module(), listed: [[module()]], index: pos_integer() | nil}],
+          skipped: [module()],
+          orders: %{count: pos_integer(), order: [term()]} | nil,
+          cost: %{
+            standing: [non_neg_integer()],
+            considered: [pos_integer()],
+            simulated: non_neg_integer()
+          }
         }
 
   @doc """
@@ -159,8 +195,13 @@ defmodule PropertyDamage.Next.Execution do
   rebuilt with the `:rebuild` option, a function from a journal to its
   plan, and the execution goes on with the rebuilt plan's next leaf. The
   rebuilt plan must start with the leaves already sent, with the same keys
-  and commands, and predict the matched outcome for the leaf; anything
+  and commands, and predict the matched outcome for a prefix leaf; anything
   else raises, as a fault of the engine.
+
+  The `:predict` option is a function of the predicted events before a
+  lane leaf in some order, its command and its key, answering what
+  `PropertyDamage.Next.Generation.predict_leaf/4` answers. It is called
+  only after lane leaves overlapped; without it, an overlap raises.
   """
   @spec as_run(Plan.t(), module(), term(), [module()], keyword()) ::
           {:ok, ran()} | {:error, term(), reason(), map() | nil, ran()}
@@ -175,11 +216,25 @@ defmodule PropertyDamage.Next.Execution do
     case result do
       {:ok, run} -> {:ok, ran(run)}
       {:error, step, reason, sent, run} -> {:error, step, reason, sent, ran(run)}
-      {:error, nil, reason} -> {:error, nil, reason, nil, %{plan: plan, outcomes: []}}
+      {:error, nil, reason} -> {:error, nil, reason, nil, ran(%{plan: plan})}
     end
   end
 
-  defp ran(run), do: %{plan: run.plan, outcomes: Enum.reverse(run.taken)}
+  defp ran(run) do
+    cost = Map.get(run, :cost, %{standing: [], considered: [], simulated: 0})
+
+    %{
+      plan: run.plan,
+      outcomes: run |> Map.get(:taken, []) |> Enum.reverse(),
+      skipped: run |> Map.get(:skipped, []) |> Enum.reverse(),
+      orders: Map.get(run, :orders),
+      cost: %{
+        standing: Enum.reverse(cost.standing),
+        considered: Enum.reverse(cost.considered),
+        simulated: cost.simulated
+      }
+    }
+  end
 
   # The execution between the adapter's setup and teardown: the startup
   # checks on the initial states, the leaves, and, only when every leaf
@@ -196,7 +251,7 @@ defmodule PropertyDamage.Next.Execution do
         end
 
       {:error, reason} ->
-        {:error, :startup, reason, nil, %{plan: plan, taken: []}}
+        {:error, :startup, reason, nil, %{plan: plan}}
     end
   end
 
@@ -236,7 +291,12 @@ defmodule PropertyDamage.Next.Execution do
       done: [],
       taken: [],
       rebuild: Keyword.get(opts, :rebuild),
-      rebuilt: nil
+      rebuilt: nil,
+      predict: Keyword.get(opts, :predict),
+      lanes: nil,
+      skipped: [],
+      orders: nil,
+      cost: %{standing: [], considered: [], simulated: 0}
     }
   end
 
@@ -282,12 +342,7 @@ defmodule PropertyDamage.Next.Execution do
     {prefix, _lane_one, _lane_two} = split(run.plan.steps)
 
     with {:ok, run} <- prefix(prefix_leaves(prefix), run) do
-      %Plan{steps: steps, schedule: schedule, journal: journal} = run.plan
-      {_prefix, lane_one, lane_two} = split(steps)
-      yields = if journal.lanes, do: journal.lanes.yields, else: 0
-      ctx = %{positions: positions(schedule, yields), yields: yields}
-      lanes = %{1 => {lane_leaves(lane_one), nil}, 2 => {lane_leaves(lane_two), nil}}
-      interleave(lanes, run, ctx)
+      run |> open_lanes() |> interleave()
     end
   end
 
@@ -298,7 +353,7 @@ defmodule PropertyDamage.Next.Execution do
 
   # The leaves of the prefix steps in run order, each with its step's key.
   defp prefix_leaves(steps),
-    do: for(%Step{key: key} = step <- steps, leaf <- leaves(step), do: {leaf, key})
+    do: for(%Step{key: key} = step <- steps, leaf <- Schedule.leaves(step), do: {leaf, key})
 
   # Prefix leaves run one after another, each driven to completion, and the
   # first that fails stops the execution. After a leaf that took another
@@ -314,90 +369,178 @@ defmodule PropertyDamage.Next.Execution do
     end
   end
 
-  # The commands a step sends: its leaves, or for a step without leaves
-  # its own command and assigns under its key.
-  defp leaves(%Step{leaves: nil, key: key, command: command, assigns: assigns}),
-    do: [%{key: key, command: command, assigns: assigns}]
-
-  defp leaves(%Step{leaves: leaves}), do: leaves
-
   defp drive({:open, open}, run), do: drive(continue(open, run), run)
   defp drive({:done, open, events}, run), do: complete(open, events, run)
   defp drive({:error, _key, _reason} = failed, _run), do: failed
 
-  # The leaves of a lane's steps in run order, each with its step's key and
-  # its index `k` among that step's leaves, from 0.
-  defp lane_leaves(steps) do
-    for %Step{key: key} = step <- steps,
-        {leaf, k} <- Enum.with_index(leaves(step)),
-        do: %{leaf: leaf, step: key, k: k}
+  # The lanes of the plan as run, after its prefix. `run.lanes` holds, per
+  # lane, the leaves not yet started (`pending`), the open leaf or nil
+  # (`open`, as `{leaf, open}`) and the leaves started or skipped so far,
+  # newest first (`consumed`, as `{key, command}`); a leaf being one of
+  # `Schedule.lane_leaves/1`. `tick` counts the points run in the lanes,
+  # and `started` and `ended` give each lane leaf the tick of its first and
+  # of its last point. `before` holds the prefix's predicted events, `base`
+  # the prefix's placeholders that accept nil, and `orders` the orders of
+  # the completed lane leaves that still explain their real events (see
+  # `judge_lane/3`). `inorder` lists the lane leaves the plan predicts, in
+  # the order it predicts them.
+  defp open_lanes(run) do
+    {prefix, _one, _two} = split(run.plan.steps)
+    keys = for {leaf, _step} <- prefix_leaves(prefix), do: leaf.key
+
+    lanes = %{
+      consumed: %{1 => [], 2 => []},
+      open: %{1 => nil, 2 => nil},
+      tick: 0,
+      started: %{},
+      ended: %{},
+      commands: %{},
+      before: Enum.flat_map(keys, &Map.fetch!(run.predicted, &1)),
+      base: MapSet.filter(run.nullable, &(Skip.lane(&1.step) == 0)),
+      orders: [%{seq: [], entries: %{}}],
+      overlapped: false
+    }
+
+    refresh(%{run | lanes: lanes})
   end
 
-  # The schedule as positions `{i, o}`, one per point of each lane-1 step's
-  # leaves. A schedule of whole steps holds one integer per point instead,
-  # which names the same position counted flat: `v` is
-  # `{div(v, yields + 1), rem(v, yields + 1)}`, since such a step is one
-  # leaf of `yields + 1` points.
-  defp positions(schedule, yields) do
-    Map.new(schedule, fn {key, values} ->
-      {key, Enum.map(values, &position(&1, yields))}
-    end)
+  # The lanes read again from the plan as run, after the lanes opened or a
+  # rebuild: the leaves not yet started, the rule's context and the order
+  # the plan predicts. The plan must hold the leaves started or skipped so
+  # far first in each lane, with the same keys and commands; anything else
+  # raises, as a fault of the engine.
+  defp refresh(%{plan: plan, lanes: lanes} = run) do
+    {_prefix, one, two} = split(plan.steps)
+    yields = if plan.journal.lanes, do: plan.journal.lanes.yields, else: 0
+
+    pending =
+      Map.new([{1, one}, {2, two}], fn {lane, steps} ->
+        consumed = Enum.reverse(lanes.consumed[lane])
+        {kept, rest} = steps |> Schedule.lane_leaves() |> Enum.split(length(consumed))
+
+        unless Enum.map(kept, &{&1.leaf.key, &1.leaf.command}) == consumed do
+          raise "the plan rebuilt in lane #{lane} does not start with the leaves already " <>
+                  "started there"
+        end
+
+        {lane, rest}
+      end)
+
+    inorder =
+      for %{leaf: leaf} <- Schedule.order(one, two, plan.schedule, yields),
+          not Skip.skipped?(leaf, &Skip.predicted?(plan.predicted, &1)),
+          do: leaf.key
+
+    %{
+      run
+      | lanes:
+          Map.merge(lanes, %{
+            pending: pending,
+            ctx: Schedule.ctx(plan.schedule, yields),
+            inorder: inorder
+          })
+    }
   end
 
-  defp position({_i, _o} = position, _yields), do: position
-  defp position(value, yields), do: {div(value, yields + 1), rem(value, yields + 1)}
-
-  # Each lane is `{leaves not yet started, open leaf or nil}`, an open leaf
-  # being `{leaf, open}`. Lane 1's next point runs once lane 2's next point
-  # sits at or after the position the schedule gives that lane-1 point.
-  defp interleave(lanes, run, ctx) do
-    case {next_point(lanes[1]), next_point(lanes[2])} do
+  # Which lane's next point runs is the rule of `Schedule.runs_first?/3`,
+  # the one generation predicts the lane leaves in the order of.
+  defp interleave(%{lanes: lanes} = run) do
+    case {next_point(lanes, 1), next_point(lanes, 2)} do
       {nil, nil} -> {:ok, run}
-      {nil, _point} -> turn(2, lanes, run, ctx)
-      {_point, nil} -> turn(1, lanes, run, ctx)
-      {one, two} -> turn(if(runs_first?(one, two, ctx), do: 1, else: 2), lanes, run, ctx)
+      {nil, _point} -> turn(2, run)
+      {_point, nil} -> turn(1, run)
+      {one, two} -> turn(if(Schedule.runs_first?(one, two, lanes.ctx), do: 1, else: 2), run)
     end
   end
 
-  defp next_point({_leaves, {leaf, %{point: point}}}), do: {leaf, point}
-  defp next_point({[leaf | _rest], nil}), do: {leaf, 1}
-  defp next_point({[], nil}), do: nil
-
-  # A lane-2 point's position is its step's slot, less one, and its offset
-  # among the points of that step's leaves.
-  defp runs_first?({leaf, point}, {%{step: {2, slot}} = other, other_point}, ctx) do
-    position = {slot - 1, offset(other, other_point, ctx)}
-    position >= ctx.positions |> Map.fetch!(leaf.step) |> Enum.at(offset(leaf, point, ctx))
+  defp next_point(lanes, lane) do
+    case {lanes.open[lane], lanes.pending[lane]} do
+      {{leaf, %{point: point}}, _pending} -> {leaf, point}
+      {nil, [leaf | _rest]} -> {leaf, 1}
+      {nil, []} -> nil
+    end
   end
 
-  # Where point `point` of a leaf sits among the points of its step's
-  # leaves, from 0: each leaf has `yields + 1` points.
-  defp offset(%{k: k}, point, ctx), do: k * (ctx.yields + 1) + point - 1
-
   # Runs a lane's next point: the first point of its next leaf, or the next
-  # point of its open leaf. A leaf may yield at most `yields` times.
-  defp turn(lane, lanes, run, ctx) do
-    {leaf, rest, answer} =
-      case lanes[lane] do
-        {[leaf | rest], nil} -> {leaf, rest, start(leaf.leaf, leaf.step, run)}
-        {rest, {leaf, open}} -> {leaf, rest, continue(open, run)}
-      end
+  # point of its open leaf. A leaf skipped by `Skip.skipped?/2` takes its
+  # turn without a call: it is not sent, compared or folded. A leaf may
+  # yield at most `yields` times.
+  defp turn(lane, %{lanes: lanes} = run) do
+    case lanes.open[lane] do
+      {leaf, open} ->
+        point(lane, leaf, continue(open, run), run)
+
+      nil ->
+        [leaf | rest] = lanes.pending[lane]
+        consumed = [{leaf.leaf.key, leaf.leaf.command} | lanes.consumed[lane]]
+
+        run = %{
+          run
+          | lanes: %{
+              lanes
+              | pending: Map.put(lanes.pending, lane, rest),
+                consumed: Map.put(lanes.consumed, lane, consumed)
+            }
+        }
+
+        if skip?(leaf.leaf, run) do
+          interleave(%{run | skipped: [leaf.leaf.command.__struct__ | run.skipped]})
+        else
+          run = put_in(run.lanes.started[leaf.leaf.key], lanes.tick)
+          run = put_in(run.lanes.commands[leaf.leaf.key], leaf.leaf.command)
+          point(lane, leaf, start(leaf.leaf, leaf.step, run), run)
+        end
+    end
+  end
+
+  defp point(lane, leaf, answer, run) do
+    tick = run.lanes.tick
+    run = put_in(run.lanes.tick, tick + 1)
+    yields = run.lanes.ctx.yields
 
     case answer do
-      {:open, %{step: step, point: point}} when point > ctx.yields + 1 ->
-        {:error, step, {:raise, too_many_yields(run.adapter, ctx.yields)}, nil, run}
+      {:open, %{step: step, point: point}} when point > yields + 1 ->
+        {:error, step, {:raise, too_many_yields(run.adapter, yields)}, nil, run}
 
       {:open, open} ->
-        interleave(Map.put(lanes, lane, {rest, {leaf, open}}), run, ctx)
+        interleave(put_in(run.lanes.open[lane], {leaf, open}))
 
       {:done, open, events} ->
-        with {:ok, run} <- complete(open, events, run) do
-          interleave(Map.put(lanes, lane, {rest, nil}), run, ctx)
-        end
+        run = put_in(run.lanes.open[lane], nil)
+        run = put_in(run.lanes.ended[leaf.leaf.key], tick)
+
+        with {:ok, run} <- complete(open, events, run), do: interleave(run)
 
       {:error, key, reason} ->
         {:error, key, reason, nil, run}
     end
+  end
+
+  # Whether a lane leaf is skipped. While the run follows the order the
+  # plan predicts, one order standing and it the plan's, a value is held
+  # when the plan predicts it minted, as generation decided; otherwise,
+  # after leaves overlapped, when the real events of its minting leaf hold
+  # it.
+  defp skip?(leaf, run) do
+    held? =
+      if planned?(run),
+        do: &Skip.predicted?(run.plan.predicted, &1),
+        else: &match?({:ok, _value}, minted(&1, run.events))
+
+    Skip.skipped?(leaf, held?)
+  end
+
+  defp planned?(%{lanes: %{orders: [order]}} = run), do: aligned?(order, run)
+  defp planned?(_run), do: false
+
+  # Whether an order is the start of the order the plan predicts, every
+  # leaf in it completed, with the plan's predicted events for each.
+  defp aligned?(order, run) do
+    order.seq == Enum.take(run.lanes.inorder, length(order.seq)) and
+      Enum.all?(order.seq, fn key ->
+        entry = Map.fetch!(order.entries, key)
+        entry.real? and Map.get(run.predicted, key) == entry.events
+      end)
   end
 
   defp too_many_yields(adapter, yields) do
@@ -482,8 +625,13 @@ defmodule PropertyDamage.Next.Execution do
     # The comparison sits outside the rescue below: a plan without a
     # prediction for the leaf, or a rebuild that changes what already ran,
     # is a fault of the engine, not of the system.
+    judged =
+      if Skip.lane(key) == 0,
+        do: compare(run, step, key, events),
+        else: judge_lane(run, key, events)
+
     result =
-      case compare(run, step, key, events) do
+      case judged do
         {:ok, run} -> fold(run, step, command, events)
         {:error, reason, run} -> {:error, step, reason, run}
       end
@@ -507,14 +655,11 @@ defmodule PropertyDamage.Next.Execution do
 
   # --- The comparison
 
-  # Whether leaf `key` of step `step` is compared with its prediction, and
-  # the reason a difference fails it with. Every leaf is compared except a
-  # leaf of a lane step, which is not compared yet, since each lane was
-  # predicted as if the other did not run. A plan holds a prediction for
-  # every leaf it sends, so a leaf without one breaks an invariant of the
-  # engine: it raises.
-  defp compared(_run, {lane, _slot}, _key) when lane in [1, 2], do: :skip
-
+  # The prediction leaf `key` is compared with, and the reason a difference
+  # fails it with. Every completed leaf is compared, a lane leaf with the
+  # prediction generation made in the order the lane leaves run. A plan
+  # holds a prediction for every leaf it sends, so a leaf without one
+  # breaks an invariant of the engine: it raises.
   defp compared(run, _step, key) do
     case Map.fetch(run.predicted, key) do
       {:ok, predicted} ->
@@ -532,9 +677,6 @@ defmodule PropertyDamage.Next.Execution do
   # match none.
   defp compare(run, step, key, real) do
     case compared(run, step, key) do
-      :skip ->
-        {:ok, run}
-
       {:compare, predicted, reason} ->
         listed = Map.get(run.plan.outcomes, key)
 
@@ -630,6 +772,295 @@ defmodule PropertyDamage.Next.Execution do
         nullable: rebuilt.nullable,
         rebuilt: left
     }
+  end
+
+  # --- Orders of the lane leaves
+
+  # A completed lane leaf, judged against every order of the lane leaves
+  # it could have taken effect in. An order is a sequence of lane leaves,
+  # `%{seq: keys, entries: %{key => entry}}`, each entry holding the
+  # outcome taken in that order (`events`, `nullable`, and `taken`, its
+  # index with the listing when the simulator listed outcomes) and whether
+  # the leaf has completed (`real?`). A leaf still open is in an order only
+  # when the order lets it take effect before a completed leaf; its real
+  # events are checked when it completes.
+  #
+  # The completing leaf joins each standing order at every place after the
+  # leaves that finished before it started: the last place only, unless it
+  # overlapped one of them. The other lane's open leaf, which overlaps it,
+  # may also join before it, once per outcome it lists. A leaf an order
+  # already holds is checked against the outcome the order took for it.
+  # The leaves after a place are predicted again from the state the leaves
+  # before them leave. An order stands when every completed leaf in it
+  # matches one of its listed outcomes, the assumed one first (see
+  # `walk/5`). The orders keep the sequence they were made in: each
+  # standing order in turn, its places from the last, those that move the
+  # open leaf in after.
+  #
+  # When no order is left, the leaf fails with the prediction of the first
+  # order made at this leaf, which explains every other completed leaf;
+  # after an overlap, the failure also names how many orders were tried at
+  # this leaf and that order. When some order stands, the first standing
+  # order decides the outcome the leaf took: another than the assumed one is
+  # recorded in the journal and the plan rebuilt, as for a prefix leaf.
+  defp judge_lane(run, key, real) do
+    lanes = run.lanes
+    other = open_other(lanes, key)
+
+    candidates =
+      for order <- lanes.orders,
+          candidate <- candidates(order, key, other, lanes),
+          do: {order, candidate}
+
+    {results, calls} =
+      Enum.flat_map_reduce(candidates, 0, fn {order, candidate}, calls ->
+        evaluate(run, order, candidate, key, real, calls)
+      end)
+
+    standing = for({:ok, order} <- results, do: order) |> Enum.uniq()
+    tried = candidates |> Enum.map(fn {_order, {spec, _from}} -> keys(spec) end) |> Enum.uniq()
+    overlapped = lanes.overlapped or length(tried) > 1
+
+    run = %{
+      run
+      | lanes: %{lanes | overlapped: overlapped},
+        cost: %{
+          standing: [length(standing) | run.cost.standing],
+          considered: [length(tried) | run.cost.considered],
+          simulated: run.cost.simulated + calls
+        }
+    }
+
+    case standing do
+      [] ->
+        [{:error, predicted, listed} | _] = results
+        [{_order, {spec, _from}} | _] = candidates
+        orders = if overlapped, do: %{count: length(tried), order: keys(spec)}
+
+        {:error, {:events_differ, key, predicted, real},
+         %{taken(run, key, listed, nil) | orders: orders}}
+
+      [first | _] ->
+        {index, listed} = Map.fetch!(first.entries, key).taken
+        run = run |> taken(key, listed, index) |> put_in([:lanes, :orders], standing)
+
+        if listed != nil and index != assumed_index(run.plan, key, length(listed)),
+          do: take_lane(run, key, index),
+          else: {:ok, run}
+    end
+  end
+
+  defp keys(spec), do: Enum.map(spec, &elem(&1, 0))
+
+  # The key of the other lane's open leaf, if any: it started before the
+  # completing leaf finished, so the two overlap.
+  defp open_other(lanes, key) do
+    case lanes.open[3 - Skip.lane(key)] do
+      {leaf, _open} -> leaf.leaf.key
+      nil -> nil
+    end
+  end
+
+  # The orders to try for leaf `key` made from `order`, each as the new
+  # sequence, every leaf `{key, :real}` or `{key, :pending}`, and the
+  # place from which it is predicted again, or `:check` for a leaf the
+  # order holds open.
+  defp candidates(order, key, other, lanes) do
+    kinds = Enum.map(order.seq, &{&1, kind(order, &1)})
+
+    case Enum.find_index(order.seq, &(&1 == key)) do
+      nil ->
+        places = places(order, key, lanes)
+        placed = for at <- places, do: {List.insert_at(kinds, at, {key, :real}), at}
+
+        moved =
+          if other != nil and other not in order.seq do
+            for at <- places,
+                before <- places(order, other, lanes),
+                before <= at,
+                do: {moved(kinds, {key, at}, {other, before}), before}
+          else
+            []
+          end
+
+        placed ++ moved
+
+      at ->
+        [{List.replace_at(kinds, at, {key, :real}), :check}]
+    end
+  end
+
+  defp moved(kinds, {key, at}, {other, before}),
+    do: kinds |> List.insert_at(at, {key, :real}) |> List.insert_at(before, {other, :pending})
+
+  defp kind(order, key), do: if(Map.fetch!(order.entries, key).real?, do: :real, else: :pending)
+
+  # The places, from the last, at which a leaf joins an order: after every
+  # leaf of the order that finished before the leaf started.
+  defp places(order, key, lanes) do
+    started = Map.fetch!(lanes.started, key)
+
+    low =
+      order.seq
+      |> Enum.with_index(1)
+      |> Enum.filter(fn {done, _place} ->
+        ended = Map.get(lanes.ended, done)
+        ended != nil and ended < started
+      end)
+      |> Enum.map(&elem(&1, 1))
+      |> Enum.max(fn -> 0 end)
+
+    Enum.to_list(length(order.seq)..low//-1)
+  end
+
+  # The orders a candidate makes: `{:ok, order}` for each that explains
+  # every completed leaf in it, or `{:error, predicted, listed}` for the
+  # first leaf that one does not explain, `predicted` its assumed outcome.
+  # A candidate that checks an open leaf compares its real events with the
+  # outcome the order took for it, and keeps the leaves after it.
+  defp evaluate(run, order, {spec, :check}, key, real, calls) do
+    entry = Map.fetch!(order.entries, key)
+    {_index, shown} = entry.taken
+
+    if same?(entry.events, real, %{run | nullable: nullable(order, run)}) do
+      entries = Map.put(order.entries, key, %{entry | real?: true})
+      {[{:ok, %{seq: keys(spec), entries: entries}}], calls}
+    else
+      {[{:error, entry.events, shown}], calls}
+    end
+  end
+
+  defp evaluate(run, order, {spec, from}, key, _real, calls) do
+    {kept, later} = Enum.split(spec, from)
+    kept = keys(kept)
+    start = %{seq: kept, entries: Map.take(order.entries, kept)}
+
+    planned? =
+      later == [{key, :real}] and Enum.at(run.lanes.inorder, from) == key and
+        aligned?(order, run)
+
+    walk(later, start, planned?, run, calls)
+  end
+
+  # The placeholders that accept a real nil in an order: the prefix's and
+  # those of the outcome each leaf of the order took.
+  defp nullable(order, run) do
+    order.entries
+    |> Map.values()
+    |> Enum.map(& &1.nullable)
+    |> Enum.reduce(run.lanes.base, &MapSet.union/2)
+  end
+
+  defp walk([], order, _planned?, _run, calls), do: {[{:ok, order}], calls}
+
+  defp walk([{key, kind} | rest], order, planned?, run, calls) do
+    {listed, shown, calls} = listing(run, order, key, planned?, calls)
+
+    case kind do
+      :real ->
+        assumed = assumed_index(run.plan, key, length(listed))
+
+        case matched(listed, assumed, Map.fetch!(run.events, key), run, nullable(order, run)) do
+          nil -> {[{:error, Enum.at(listed, assumed - 1).events, shown}], calls}
+          index -> walk(rest, add(order, key, listed, index, shown, true), false, run, calls)
+        end
+
+      :pending ->
+        listed
+        |> Enum.with_index(1)
+        |> Enum.flat_map_reduce(calls, fn {_outcome, index}, calls ->
+          walk(rest, add(order, key, listed, index, shown, false), false, run, calls)
+        end)
+    end
+  end
+
+  defp add(order, key, listed, index, shown, real?) do
+    %{events: events, nullable: nullable} = Enum.at(listed, index - 1)
+    entry = %{events: events, nullable: nullable, taken: {index, shown}, real?: real?}
+    %{seq: order.seq ++ [key], entries: Map.put(order.entries, key, entry)}
+  end
+
+  # The outcomes predicted for leaf `key` after the leaves of `order`, and
+  # the same list again when the simulator listed them with `outcomes/1`
+  # (nil for a plain list).
+  defp listing(run, _order, key, true, calls) do
+    case Map.fetch(run.plan.outcomes, key) do
+      {:ok, listed} ->
+        {listed, listed, calls}
+
+      :error ->
+        {:compare, predicted, _reason} = compared(run, nil, key)
+        nullable = MapSet.filter(run.nullable, &(&1.step == key))
+        {[%{events: predicted, nullable: nullable}], nil, calls}
+    end
+  end
+
+  defp listing(run, order, key, false, calls) do
+    before =
+      run.lanes.before ++ Enum.flat_map(order.seq, &Map.fetch!(order.entries, &1).events)
+
+    command = Map.fetch!(run.lanes.commands, key)
+
+    case predict!(run).(before, command, key) do
+      {:outcomes, listed} -> {listed, listed, calls + 1}
+      {:plain, outcome} -> {[outcome], nil, calls + 1}
+    end
+  end
+
+  defp predict!(%{predict: predict}) when is_function(predict, 3), do: predict
+
+  defp predict!(_run) do
+    raise "leaves of the two lanes overlapped, but the execution was given no :predict " <>
+            "function to predict them in another order"
+  end
+
+  # The index of the first listed outcome the real events match, the
+  # assumed one tried first, then the others in the listed order, each with
+  # its own placeholders that accept nil beside `base`.
+  defp matched(listed, assumed, real, run, base) do
+    [assumed | Enum.to_list(1..length(listed)) -- [assumed]]
+    |> Enum.find(fn index ->
+      %{events: events, nullable: nullable} = Enum.at(listed, index - 1)
+      same?(events, real, %{run | nullable: MapSet.union(base, nullable)})
+    end)
+  end
+
+  # The outcome a leaf assumes: the index its journal records, the first
+  # when it records none or one outside the listing.
+  defp assumed_index(plan, key, count) do
+    case Map.get(plan.journal.entries, {key, :outcome}) do
+      index when is_integer(index) and index >= 1 and index <= count -> index
+      _none -> 1
+    end
+  end
+
+  # Lane leaf `key` took listed outcome `index`: the journal records it, the
+  # plan is rebuilt from that journal, and the lanes go on with the rebuilt
+  # plan's leaves not yet started and its schedule. The rebuilt plan must
+  # keep the prefix and, in each lane, the leaves started or skipped so far,
+  # with the same keys and commands (`refresh/1`).
+  defp take_lane(run, key, index) do
+    journal = run.plan.journal
+
+    entries =
+      if index == 1,
+        do: Map.delete(journal.entries, {key, :outcome}),
+        else: Map.put(journal.entries, {key, :outcome}, index)
+
+    rebuilt = rebuild!(run, %{journal | entries: entries})
+
+    unless prefix_sent(rebuilt) == prefix_sent(run.plan) do
+      raise "the plan rebuilt after lane leaf #{inspect(key)} took outcome #{index} does " <>
+              "not keep the prefix"
+    end
+
+    {:ok,
+     refresh(%{run | plan: rebuilt, predicted: rebuilt.predicted, nullable: rebuilt.nullable})}
+  end
+
+  defp prefix_sent(plan) do
+    for {leaf, _step} <- plan.steps |> split() |> elem(0) |> prefix_leaves(),
+        do: {leaf.key, leaf.command}
   end
 
   defp rebuild!(%{rebuild: rebuild}, journal) when is_function(rebuild, 1), do: rebuild.(journal)
@@ -789,11 +1220,12 @@ defmodule PropertyDamage.Next.Execution do
 
   defp concrete_list(tail, _position, _key, _path, _run), do: tail
 
-  # The raise below is reached only from a leaf that is not compared: a
-  # compared leaf whose events lack a placeholder's value already failed
-  # with a difference at the leaf that should have minted it. A lane leaf
-  # is not compared, so a later leaf of the lanes that names a value it
-  # did not return reaches this raise.
+  # A compared leaf whose events lack a placeholder's value that its own
+  # prediction holds fails with a difference before a later leaf needs the
+  # value, and a lane leaf that names a value its lane did not mint is
+  # skipped before it is sent. So a plan generation built never reaches the
+  # raise below: it guards the engine, as the missing prediction does, for
+  # a plan whose leaves name a value no earlier leaf is predicted to mint.
   defp resolve(%Placeholder{step: step, event_index: index, path: path} = placeholder, events) do
     case minted(placeholder, events) do
       {:ok, value} ->

@@ -58,11 +58,27 @@ defmodule PropertyDamage.Next.Generation do
   # leaf's first point, draw from `{0, 0}`; the first point of each later
   # leaf draws at or after the first point of the leaf before it: `i` from
   # that point's slot, and the offset from that point's offset when `i` is
-  # the same slot, from 0 otherwise. The entries hang on the step's key, so a
+  # the same slot, from 0 otherwise. Once a lane-2 leaf took another listed
+  # outcome, an offset stored past the last point of a lane-2 step from its
+  # slot on, in the slot stored with it, is kept as stored, so the plan
+  # rebuilt after that outcome keeps the schedule as run. The entries hang
+  # on the step's key, so a
   # pick lowered to `parent()` or a lift keeps them. Rebuilding such a
   # model's plan from a journal that holds an integer entry of a whole step
   # raises. Drawing the schedule last leaves every key of the prefix and of
   # the lanes drawn as it would be without one.
+  #
+  # After the schedule, the lane leaves are predicted again in the order
+  # they complete when no leaf yields (`Schedule.order/4`, which shares its
+  # rule with execution), from the predicted state after the prefix. Those
+  # predictions, their placeholders and listed outcomes, replace the
+  # lane-alone ones under the same keys; nothing is drawn and no gate is
+  # asked again, so the commands and the entries sent stay as each lane
+  # drew them. A lane leaf whose command or assigns name a value that its
+  # lane's minting leaf does not mint in that order is skipped
+  # (`Skip.skipped?/2`, which execution decides with too): it has no
+  # prediction and leaves the state as it is, and a leaf that names a
+  # value of a skipped leaf is skipped the same way.
   #
   # A generator that a from/2 function, a fields: function or an assigns:
   # function returns, when it is not a PD description, reaches the engine
@@ -79,13 +95,17 @@ defmodule PropertyDamage.Next.Generation do
   # A simulator may return `outcomes/1` for a command, listing several
   # outcomes, each a list of events. The leaf assumes the outcome the journal
   # records under `{leaf, :outcome}`, a positive integer counted from 1 in
-  # the listed order, and the first when it records none or records an
-  # index outside the listing; only an index above 1 is written back. The
-  # assumed outcome is the leaf's prediction, so the state, a later entry's
+  # the listed order, and the first when it records none; only an index
+  # above 1 is written back. A recorded index outside the outcomes listed
+  # now raises `ModelChangedError`, except in a rebuild and for a lane leaf
+  # (see `assumed/4`). The assumed outcome is the leaf's prediction, so the
+  # state, a later entry's
   # `predicted` scope, its gates and the later draws all follow it; the
   # plan's `outcomes` holds every listed outcome, for execution to compare
   # the real events with the others. Each outcome is checked where
-  # `simulate/2` returns it, and a plan with two lanes refuses any.
+  # `simulate/2` returns it. In a plan with two lanes, a lane leaf assumes
+  # the same recorded outcome in the lane-alone draws and in the prediction
+  # in order.
 
   alias PropertyDamage.External
   alias PropertyDamage.Mint
@@ -97,10 +117,13 @@ defmodule PropertyDamage.Next.Generation do
     Gen,
     GeneratorCheck,
     Journal,
+    ModelChangedError,
     Outcomes,
     Placeholder,
     Plan,
+    Schedule,
     Scope,
+    Skip,
     Step,
     StepSpec
   }
@@ -132,12 +155,12 @@ defmodule PropertyDamage.Next.Generation do
       withdrawn: [],
       drawn: [],
       mode: Keyword.get(opts, :dependent_stream_data, :warn),
+      stale_outcomes: Keyword.get(opts, :stale_outcomes, :raise),
       kept: [],
       eligible: MapSet.new(),
       predicted: %{},
       nullable: MapSet.new(),
-      outcomes: %{},
-      lanes: Keyword.get(opts, :lanes, 1)
+      outcomes: %{}
     }
 
     max_steps = Keyword.fetch!(opts, :max_steps)
@@ -184,7 +207,69 @@ defmodule PropertyDamage.Next.Generation do
             schedule(acc, lane_steps, yields)
           end
 
+        acc = in_order(acc, forked, schedule, yields)
         {acc, schedule, %{count: 2, steps: lane_steps, yields: yields}}
+    end
+  end
+
+  # Predicts the lane leaves again, in the order they complete when no leaf
+  # yields (`Schedule.order/4`, the rule execution runs the lanes by), from
+  # `start`, the predicted state after the prefix. Each prediction replaces
+  # the lane-alone one under the same key, its placeholders and listed
+  # outcomes those of the new prediction. A leaf that names a value its
+  # lane does not mint in this order is skipped (`Skip.skipped?/2`, the
+  # function execution decides with): it predicts nothing and leaves the
+  # state as it is. Nothing is drawn and no gate is asked again. The
+  # `{leaf, :outcome}` entries stay those the lane-alone prediction wrote:
+  # both predictions read the same journal entry, and the lane-alone draws
+  # need it.
+  defp in_order(acc, start, schedule, yields) do
+    lane = fn n ->
+      acc.steps |> Enum.filter(&match?(%Step{key: {^n, _slot}}, &1)) |> Enum.reverse()
+    end
+
+    order = Schedule.order(lane.(1), lane.(2), schedule, yields)
+    keys = Enum.map(order, & &1.leaf.key)
+    lane_keys = MapSet.new(keys)
+
+    acc = %{
+      acc
+      | state: start,
+        nullable: MapSet.reject(acc.nullable, &MapSet.member?(lane_keys, &1.step)),
+        predicted: Map.drop(acc.predicted, keys),
+        outcomes: Map.drop(acc.outcomes, keys)
+    }
+
+    Enum.reduce(order, acc, fn %{leaf: leaf}, acc ->
+      if Skip.skipped?(leaf, &Skip.predicted?(acc.predicted, &1)),
+        do: acc,
+        else: predict(leaf.command, leaf.key, acc)
+    end)
+  end
+
+  @doc """
+  The outcomes the model's simulator predicts for the leaf `key` sending
+  `command`, after `before`, the predicted events of every leaf before it
+  in one order, folded from the projection's initial state:
+  `{:outcomes, listed}` when the simulator returned `outcomes/1`, else
+  `{:plain, outcome}`. Each outcome is `%{events: events, nullable:
+  placeholders}`, marked as a plan holds it. Execution calls this, through
+  a function the caller gives, for an order of lane leaves that is not the
+  plan's.
+  """
+  @spec predict_leaf(module(), [struct()], struct(), term()) ::
+          {:outcomes, [map()]} | {:plain, map()}
+  def predict_leaf(model, before, command, key) do
+    projection = model.command_sequence_projection()
+    state = Enum.reduce(before, projection.init(), &projection.apply(&2, &1))
+
+    case model.simulator().simulate(command, state) do
+      %Outcomes{listed: listed} ->
+        {:outcomes, listed!(listed, command, key)}
+
+      predicted ->
+        plain!(predicted, command)
+        {:plain, marked(predicted, key)}
     end
   end
 
@@ -220,10 +305,12 @@ defmodule PropertyDamage.Next.Generation do
     lane_one =
       acc.steps |> Enum.filter(&match?(%Step{key: {1, _slot}}, &1)) |> Enum.sort_by(& &1.key)
 
-    lane_two =
+    points =
       for %Step{key: {2, slot}} = step <- acc.steps, into: %{}, do: {slot, points(step, yields)}
 
-    if lane_one == [] or lane_two == %{} do
+    lane_two = %{points: points, kept_from: outcome_slot(acc.journal)}
+
+    if lane_one == [] or points == %{} do
       {acc, %{}}
     else
       Enum.reduce(lane_one, {acc, %{}}, fn step, {acc, schedule} ->
@@ -257,13 +344,53 @@ defmodule PropertyDamage.Next.Generation do
   # `low_i`, then the offset from `low_o` when `i` is `low_i` and from 0
   # otherwise. An offset ranges over the points of the lane-2 step in slot
   # `i + 1`, and is 0 for an empty slot or for `i = lane_steps`, after
-  # lane 2.
+  # lane 2. Once a lane-2 leaf took another listed outcome, the lane-2
+  # steps from its slot on may have lost leaves since the offsets were
+  # drawn (a decline withholds a later entry). An offset stored past the
+  # last point of such a step, in the slot stored with it, is then kept as
+  # stored rather than lowered: a point placed there runs after every point
+  # of the step, as it did, so the rebuilt plan keeps the schedule as run.
+  # Any other stored offset is fitted as any stored value is.
   defp position(acc, {key, n}, lane_steps, lane_two, {low_i, low_o}) do
-    {i, acc} = draw(acc, {key, :schedule, {n, 0}}, Gen.integer(low_i..lane_steps))
-    offsets = if i < lane_steps, do: Map.get(lane_two, i + 1, 0), else: 0
+    slot_key = {key, :schedule, {n, 0}}
+    offset_key = {key, :schedule, {n, 1}}
+    {i, acc} = draw(acc, slot_key, Gen.integer(low_i..lane_steps))
+    offsets = if i < lane_steps, do: Map.get(lane_two.points, i + 1, 0), else: 0
     low = if i == low_i, do: low_o, else: 0
-    {o, acc} = draw(acc, {key, :schedule, {n, 1}}, Gen.integer(low..max(offsets - 1, 0)))
+
+    stored =
+      if lane_two.kept_from != nil and i + 1 >= lane_two.kept_from and
+           stored_integer(acc.journal, slot_key) == i,
+         do: stored_integer(acc.journal, offset_key) || 0,
+         else: 0
+
+    high = Enum.max([offsets - 1, low, stored])
+    {o, acc} = draw(acc, offset_key, Gen.integer(low..high))
     {{i, o}, acc}
+  end
+
+  # The first lane-2 slot holding a leaf whose journal records another
+  # listed outcome than the first, or nil.
+  defp outcome_slot(journal) do
+    slots =
+      for {{leaf, :outcome}, _index} <- journal.entries,
+          Skip.lane(leaf) == 2,
+          {2, slot} = root(leaf),
+          do: slot
+
+    Enum.min(slots, fn -> nil end)
+  end
+
+  defp root({node, _position}) when is_tuple(node), do: root(node)
+  defp root(key), do: key
+
+  # The integer a journal stores under `key`, by either engine's entry, or
+  # nil when it stores none.
+  defp stored_integer(journal, key) do
+    case Map.get(journal.entries, key) do
+      {_kind, value, _rest} when is_integer(value) -> value
+      _none -> nil
+    end
   end
 
   # The points of a step: `yields + 1` for each of its leaves, a step
@@ -398,22 +525,22 @@ defmodule PropertyDamage.Next.Generation do
   # The simulator's prediction for the leaf `key`: a plain list is one
   # outcome; an `outcomes/1` value lists several, and the leaf assumes the
   # one the journal records under `{key, :outcome}`, the first when it
-  # records none. A recorded index outside the listing, which an edited
-  # journal can hold, assumes the first and is not written back. An index
-  # above 1 is written back, so the rebuilt journal keeps it.
+  # records none. An index above 1 is written back, so the rebuilt journal
+  # keeps it. For a recorded index outside the outcomes listed now, see
+  # `assumed/4`.
   defp predict(command, key, acc) do
     {events, nullable, acc} =
       case acc.simulator.simulate(command, acc.state) do
         %Outcomes{listed: listed} ->
-          refuse_lanes!(acc, command)
           listed = listed!(listed, command, key)
-          index = assumed(acc.journal, key, length(listed))
+          index = assumed(acc, key, command, length(listed))
           %{events: events, nullable: nullable} = Enum.at(listed, index - 1)
           acc = if index > 1, do: put_entry(acc, {key, :outcome}, index), else: acc
           {events, nullable, %{acc | outcomes: Map.put(acc.outcomes, key, listed)}}
 
         predicted ->
           plain!(predicted, command)
+          assumed(acc, key, command, 1)
           %{events: events, nullable: nullable} = marked(predicted, key)
           {events, nullable, acc}
       end
@@ -445,12 +572,43 @@ defmodule PropertyDamage.Next.Generation do
     %{events: events, nullable: nullable}
   end
 
-  defp assumed(journal, key, count) do
-    case Map.get(journal.entries, {key, :outcome}) do
+  # The index of the outcome the leaf `key` assumes, among the `count` its
+  # simulator lists now (1 for a plain list). A recorded index outside them
+  # means the model changed since the journal was written, and a plan built
+  # from a journal the caller gives raises `ModelChangedError` for a leaf
+  # outside the lanes. Two cases assume the first instead, and the rebuilt
+  # journal drops the entry:
+  #
+  #   * a rebuild with `stale_outcomes: :first`, which the shrinker and an
+  #     execution's rebuild ask for: an edit of another value, or another
+  #     outcome taken by an earlier leaf, can leave a later leaf with fewer
+  #     outcomes than the journal recorded for it;
+  #   * a lane leaf: its recorded index counts the outcomes listed in the
+  #     order of the lane leaves that explained the real events, which may
+  #     be neither the lane-alone order nor the order the plan predicts in,
+  #     so neither listing generation makes bounds it.
+  defp assumed(acc, key, command, count) do
+    case Map.get(acc.journal.entries, {key, :outcome}) do
+      nil -> 1
       index when is_integer(index) and index >= 1 and index <= count -> index
-      _none_or_outside -> 1
+      recorded -> outside(acc, key, command, recorded, count)
     end
   end
+
+  defp outside(%{stale_outcomes: :raise} = acc, key, command, recorded, count) do
+    if Skip.lane(key) == @prefix do
+      raise ModelChangedError,
+        model: acc.model,
+        leaf: key,
+        command: command.__struct__,
+        recorded: recorded,
+        listed: count
+    end
+
+    1
+  end
+
+  defp outside(_acc, _key, _command, _recorded, _count), do: 1
 
   defp listed!([_ | _] = listed, command, key) do
     module = command.__struct__
@@ -498,15 +656,6 @@ defmodule PropertyDamage.Next.Generation do
   end
 
   defp plain!(_predicted, _command), do: :ok
-
-  defp refuse_lanes!(%{lanes: 2, model: model}, command) do
-    raise ArgumentError,
-          "#{inspect(model)} lists outcomes (the simulator returned outcomes/1 for " <>
-            "#{inspect(command.__struct__)}), and outcomes inside lanes are not supported yet; " <>
-            "run it with one lane."
-  end
-
-  defp refuse_lanes!(_acc, _command), do: :ok
 
   # --- Levels and leaves
 
@@ -660,12 +809,15 @@ defmodule PropertyDamage.Next.Generation do
   # --- The command
 
   defp draw_command(%StepSpec{command: module} = spec, key, scope, acc) do
-    {generated, written} =
+    # The fields the step writes, as `generator/2` receives them, and the
+    # part a `fields:` function returned. What a map wrote is the same for
+    # every draw, so nothing in it depends on another draw.
+    {generated, computed} =
       if takes_no_fields?(module) do
         {module.generator(acc.state), %{}}
       else
-        written = step_fields(spec, scope)
-        {module.generator(acc.state, written), written}
+        {written, computed} = StepSpec.written_fields(spec.fields, scope, module)
+        {module.generator(acc.state, written), computed}
       end
 
     {fields, plain} =
@@ -673,7 +825,7 @@ defmodule PropertyDamage.Next.Generation do
       |> field_map!(module)
       |> check_fields!(module)
 
-    fields = mark_computed(fields, plain, computed_fields(spec, written), spec)
+    fields = mark_computed(fields, plain, computed, spec)
 
     # A plain value is the field's value as it is: it draws nothing.
     {drawn, acc} =
@@ -695,20 +847,6 @@ defmodule PropertyDamage.Next.Generation do
 
   defp takes_no_fields?(module),
     do: Code.ensure_loaded?(module) and function_exported?(module, :generator, 1)
-
-  # The fields a step writes, as `generator/2` receives them: the map, or
-  # what the function returns, each key a field of the struct.
-  defp step_fields(%StepSpec{fields: nil}, _scope), do: %{}
-
-  defp step_fields(%StepSpec{fields: fields, command: module}, scope) do
-    values = if is_function(fields, 1), do: fields.(scope), else: fields
-    StepSpec.field_keys!(values, module)
-  end
-
-  # What a `fields:` function returned. A `fields:` map is written once for
-  # every draw, so nothing in it depends on another draw.
-  defp computed_fields(%StepSpec{fields: fields}, written) when is_function(fields), do: written
-  defp computed_fields(%StepSpec{}, _written), do: %{}
 
   # A `fields:` function reads the scope, so a generator it returned may
   # depend on other draws of the step, as one a from/2 function returns
