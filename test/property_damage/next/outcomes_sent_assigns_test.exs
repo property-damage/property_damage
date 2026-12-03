@@ -19,7 +19,7 @@ defmodule PropertyDamage.Next.OutcomesSentAssignsTest do
   alias PropertyDamage.Next
   alias PropertyDamage.Next.{Command, Failure, Gen, Runtime, StepSpec}
 
-  @sent "PD sent the leaf these assigns:"
+  @sent "PropertyDamage sent the leaf these assigns:"
   @seeds Enum.to_list(1..10)
 
   defmodule Authorized do

@@ -288,7 +288,9 @@ defmodule PropertyDamage.Next.Failure do
   # and lists the assigns the leaf was sent, since data that reaches the
   # system only as an assign may explain the real events.
   defp difference(%__MODULE__{reason: {:events_differ, key, _predicted, _real}} = failure) do
-    ["Either the system under test or the simulator is wrong; PD cannot tell which."] ++
+    [
+      "Either the system under test or the simulator is wrong; PropertyDamage cannot tell which."
+    ] ++
       sent(failure.sent_assigns) ++ listed(failure.plan, key)
   end
 
@@ -300,7 +302,7 @@ defmodule PropertyDamage.Next.Failure do
       |> Enum.sort()
       |> Enum.map(fn {key, value} -> "  #{key}: #{inspect(value)}" end)
 
-    ["PD sent the leaf these assigns:"] ++
+    ["PropertyDamage sent the leaf these assigns:"] ++
       lines ++
       [
         "If a correct system hides this data, the system is wrong; if not, the data belongs in the command."
@@ -316,7 +318,8 @@ defmodule PropertyDamage.Next.Failure do
       [_, _ | _] = listed ->
         [
           "The simulator listed #{length(listed)} outcomes for this leaf and the real events " <>
-            "match none of them; the predicted events above are the outcome PD assumed."
+            "match none of them; the predicted events above are the outcome " <>
+            "PropertyDamage assumed."
         ]
 
       _one_or_none ->

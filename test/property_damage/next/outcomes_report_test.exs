@@ -44,7 +44,7 @@ defmodule PropertyDamage.Next.OutcomesReportTest do
   @slots 8
 
   @line "The simulator listed 2 outcomes for this leaf and the real events match none of them; " <>
-          "the predicted events above are the outcome PD assumed."
+          "the predicted events above are the outcome PropertyDamage assumed."
 
   for name <- ~w(Red Green Blue Heads Tails Yes No Maybe Queued) do
     defmodule Module.concat(__MODULE__, name) do

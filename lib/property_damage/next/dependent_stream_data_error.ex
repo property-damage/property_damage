@@ -13,7 +13,8 @@ defmodule PropertyDamage.Next.DependentStreamDataError do
 
   defexception [:site, :message]
 
-  @descriptions "Return one of PD's descriptions instead: integer/1, member_of/1 or boolean/0."
+  @descriptions "Return one of PropertyDamage's descriptions instead: " <>
+                  "integer/1, member_of/1 or boolean/0."
 
   @impl true
   def exception(opts) do
@@ -21,8 +22,9 @@ defmodule PropertyDamage.Next.DependentStreamDataError do
     generator = Keyword.fetch!(opts, :generator)
 
     message =
-      "#{returned(site)} #{inspect(generator)}, a StreamData generator. PD's engine cannot " <>
-        "fit its value when the field it depends on changes. " <> @descriptions
+      "#{returned(site)} #{inspect(generator)}, a StreamData generator. " <>
+        "PropertyDamage's engine cannot fit its value when the field it depends on changes. " <>
+        @descriptions
 
     %__MODULE__{site: site, message: message}
   end
@@ -31,8 +33,9 @@ defmodule PropertyDamage.Next.DependentStreamDataError do
   # The warning logged for `site` in warn mode.
   @spec warning(PropertyDamage.Next.Engine.Dependent.site()) :: String.t()
   def warning(site) do
-    "#{returned(site)} a StreamData generator. PD's engine draws it, but cannot fit its " <>
-      "value when the field it depends on changes: the value then follows its stored path " <>
+    "#{returned(site)} a StreamData generator. PropertyDamage's engine draws it, " <>
+      "but cannot fit its value when the field it depends on changes: " <>
+      "the value then follows its stored path " <>
       "on the new generator, and the site is on the kept list. " <> @descriptions
   end
 

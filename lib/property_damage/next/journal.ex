@@ -329,7 +329,7 @@ defmodule PropertyDamage.Next.Journal do
   defp journal!({@format, version, _content}) do
     raise ArgumentError,
           "the journal was saved in format version #{inspect(version)}; " <>
-            "this version of PD loads version #{@version} only"
+            "this version of PropertyDamage loads version #{@version} only"
   end
 
   defp journal!(_other), do: not_a_journal!()

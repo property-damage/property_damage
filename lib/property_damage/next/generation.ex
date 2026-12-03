@@ -293,8 +293,8 @@ defmodule PropertyDamage.Next.Generation do
     if old do
       raise ArgumentError,
             "the journal holds #{inspect(old)}, a schedule entry of a whole lane step; " <>
-              "PD now schedules each leaf of a model whose steps have alternatives, so it " <>
-              "cannot rebuild this journal. Build the plan again from its seed"
+              "PropertyDamage now schedules each leaf of a model whose steps have alternatives, " <>
+              "so it cannot rebuild this journal. Build the plan again from its seed"
     end
   end
 
