@@ -287,6 +287,9 @@ runs five forms:
 - `@check at: :teardown` runs once per execution, after the last leaf and
   before `teardown/1`, on the final state.
 
+Each leaf is a command, so a check that names a command module runs
+after each leaf of that module, inside a sequence too.
+
 The second argument of a check that follows steps is the command or event.
 For `at: :startup` and `at: :teardown` it is the phase atom, `:startup` or
 `:teardown`. A check fails when it returns `false` or `nil`, returns
