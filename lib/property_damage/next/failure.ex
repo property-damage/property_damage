@@ -14,6 +14,12 @@ defmodule PropertyDamage.Next.Failure do
   first failing leaf (see `PropertyDamage.Next.Step`), and `step` names the
   step either way.
 
+  `step` is `:startup` when a `@check at: :startup` check failed, after the
+  adapter's setup and before the first step ran, and `:teardown` when a
+  `@check at: :teardown` check failed, after every step passed. Their
+  reason is `{:check, name, message}`, and `sent_assigns` is `nil`. A failing
+  setup has no step: `step` is `nil`.
+
   `{:events_differ, leaf_key, predicted, real}` comes from the comparison
   every run makes (see `PropertyDamage.Next.run/1`): the leaf under
   `leaf_key` answered events that differ from the ones the simulator
@@ -110,7 +116,11 @@ defmodule PropertyDamage.Next.Failure do
   @doc """
   Renders `failure` as text: the same lines for the same failure.
 
-  The first line names the failing step and the reason. For a difference
+  The first line names the failing step and the reason. For a failure at
+  startup it is `Failed at startup, before the first step: ` and the reason,
+  and for a failure at teardown `Failed at teardown, after the last step: `
+  and the reason; any other failure starts `Failed at step `, the step and
+  the reason. For a difference
   of events, the next line says: "Either the system under test or the
   simulator is wrong; PD cannot tell which." When PD sent the failing leaf
   assigns, that line is followed by "PD sent the leaf these assigns:", one
@@ -140,11 +150,20 @@ defmodule PropertyDamage.Next.Failure do
         ["  #{inspect(step.key)} #{inspect(step.command)}" | leaves]
       end)
 
-    (["Failed at step #{inspect(failure.step)}: #{inspect(failure.reason)}"] ++
+    ([first_line(failure)] ++
        difference(failure) ++
        ["Steps"] ++ steps ++ ["Shrink runs: #{failure.shrink_runs}"] ++ notice(failure))
     |> Enum.map_join(&(&1 <> "\n"))
   end
+
+  defp first_line(%__MODULE__{step: :startup, reason: reason}),
+    do: "Failed at startup, before the first step: #{inspect(reason)}"
+
+  defp first_line(%__MODULE__{step: :teardown, reason: reason}),
+    do: "Failed at teardown, after the last step: #{inspect(reason)}"
+
+  defp first_line(%__MODULE__{step: step, reason: reason}),
+    do: "Failed at step #{inspect(step)}: #{inspect(reason)}"
 
   # A difference of events says that PD cannot tell which side is wrong,
   # and lists the assigns the leaf was sent, since data that reaches the

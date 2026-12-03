@@ -45,20 +45,6 @@ defmodule PropertyDamage.Next.RunTest do
     def every_third(_state, _command_or_event), do: PropertyDamage.fail!("sampled")
   end
 
-  defmodule TeardownCheck do
-    @moduledoc false
-    use PropertyDamage.Model.Projection
-
-    @impl true
-    def init, do: %{}
-
-    @impl true
-    def apply(state, _event), do: state
-
-    @check at: :teardown
-    def settled(_state, _command), do: true
-  end
-
   defmodule EventCheck do
     @moduledoc false
     use PropertyDamage.Model.Projection
@@ -92,16 +78,6 @@ defmodule PropertyDamage.Next.RunTest do
     def simulator, do: Model.simulator()
     def command_sequence_projection, do: Model.command_sequence_projection()
     def check_projections, do: [SampledTripwire]
-  end
-
-  defmodule TeardownCheckModel do
-    @moduledoc false
-    use PropertyDamage.Next.Model
-
-    def steps, do: Model.steps()
-    def simulator, do: Model.simulator()
-    def command_sequence_projection, do: Model.command_sequence_projection()
-    def check_projections, do: [TeardownCheck]
   end
 
   defmodule EventCheckModel do
@@ -270,7 +246,7 @@ defmodule PropertyDamage.Next.RunTest do
     end
 
     test "any other check form is refused when the run loads the model" do
-      for model <- [TeardownCheckModel, EventCheckModel] do
+      for model <- [EventCheckModel] do
         assert Exception.message(Terms.raised(fn -> run(model: model, seed: 1) end)) =~
                  "not supported by this engine yet"
       end

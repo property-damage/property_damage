@@ -219,6 +219,19 @@ defmodule PropertyDamage.Next do
   command; a projection named in both roles folds and checks once. A
   failing leaf fails the run at its step.
 
+  Two checks bound each execution: `@check at: :startup` checks run once
+  after the adapter's setup and before the first leaf, on the projections'
+  initial states, and `@check at: :teardown` checks run once after the last
+  leaf of both lanes, on the final states, and before the adapter's
+  teardown. A lifecycle check receives its projection's state and the phase
+  atom. A failing startup check fails the run with the step `:startup` and
+  no leaf sent; a teardown check runs only when every leaf passed, and its
+  failure has the step `:teardown`. Neither runs again for a plan rebuilt
+  while it runs (see `PropertyDamage.Next.outcomes/1`). This engine has no
+  pollers, so its teardown point is the return of the last leaf, not the
+  moment pollers settle, and it runs one target, so no teardown check runs
+  after a failure.
+
   PD always compares each leaf's real events with the events the model's
   simulator predicted for it, after the leaf completes and before the
   checks run: the count, the module at each position, then every field
@@ -321,8 +334,11 @@ defmodule PropertyDamage.Next do
   or for a difference of events the same kind of difference (the count of
   events, the module of an event, or its fields), at the same step or an
   earlier one; a difference at another leaf of the same step is at the
-  same step. The shrink's executions compare events, and take other listed
-  outcomes, as the run does; a candidate that fails is held as its plan as
+  same step. A failure at `:startup` or at `:teardown` is kept only by a
+  candidate that fails at the same place: a step failure and a teardown
+  failure never replace each other, and a startup failure shrinks to the
+  smallest plan generation allows, since no step affects it. The shrink's
+  executions compare events, and take other listed outcomes, as the run does; a candidate that fails is held as its plan as
   run, so the recorded outcomes stay in every later candidate.
   The same run gives the same final plan and the same number of shrink
   runs.
@@ -370,9 +386,13 @@ defmodule PropertyDamage.Next do
 
   Raises `ArgumentError`, before the first plan, when the model's check
   projections or its command-sequence projection declare a check form this
-  engine does not run; it runs `@check every: N` and
-  `@check every: CommandModule`. Any `@compare` raises as well: a run has
-  one target, so there is nothing to compare across targets.
+  engine does not run; it runs `@check every: N`, `@check every: CommandModule`,
+  `@check every: [CommandModule, ...]`, `@check at: :startup` and
+  `@check at: :teardown`. An `every: []` raises, since it would never run.
+  An `@eventually` check raises: its poller needs events that arrive between
+  steps, and this engine's state changes only when a leaf returns. Any
+  `@compare` raises as well: a run has one target, so there is nothing to
+  compare across targets.
   """
   @spec run(keyword()) :: {:ok, Report.t()} | {:error, Failure.t()}
   def run(opts) do

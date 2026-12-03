@@ -4,6 +4,18 @@ defmodule PropertyDamage.Next.Execution do
   # one `execute/3` per leaf in slot order, the checks after each leaf, and
   # the adapter's teardown.
   #
+  # Two checks bound the execution (see `PropertyDamage.Next.Checks`). The
+  # startup checks run once after setup succeeded and before the first leaf
+  # reaches the adapter; a failure ends the execution with the step key
+  # `:startup`, no leaf sent, and the adapter's teardown still runs. The
+  # teardown checks run once after the last leaf of both lanes completed and
+  # before the adapter's teardown, only when every leaf passed; a failure
+  # has the step key `:teardown` and the plan as run. A failing setup runs
+  # neither, and neither runs again for a plan rebuilt while the execution
+  # runs. This engine has no pollers, so the teardown point is the return of
+  # the last leaf, not a settled state, and it runs one target, so no
+  # teardown check follows a failure.
+  #
   # A leaf is a command PD sends (see `PropertyDamage.Next.Step`). A step
   # with leaves sends each of its leaves in order, each with its own command
   # and merged assigns, and its drawn command only when a leaf is that
@@ -99,8 +111,9 @@ defmodule PropertyDamage.Next.Execution do
 
   @doc """
   Executes `plan`. Returns `:ok`, or `{:error, step_key, reason, sent}` for
-  the step of the first failing leaf. `sent` is the assigns map the adapter
-  received for that leaf when the leaf completed and then failed, its
+  the step of the first failing leaf, `:startup` for a failing startup
+  check and `:teardown` for a failing teardown check. `sent` is the assigns
+  map the adapter received for that leaf when the leaf completed and then failed, its
   events differing from the prediction or a check failing; it is `nil` for
   any other failure. A failing setup has `nil` as its step key.
 
@@ -156,7 +169,7 @@ defmodule PropertyDamage.Next.Execution do
 
     result =
       with_context(adapter, config, fn context ->
-        execute(open(plan, adapter, context, checks, opts))
+        lifecycle(plan, adapter, context, checks, opts)
       end)
 
     case result do
@@ -167,6 +180,25 @@ defmodule PropertyDamage.Next.Execution do
   end
 
   defp ran(run), do: %{plan: run.plan, outcomes: Enum.reverse(run.taken)}
+
+  # The execution between the adapter's setup and teardown: the startup
+  # checks on the initial states, the leaves, and, only when every leaf
+  # passed, the teardown checks on the final states. Both belong to the
+  # execution, so a plan rebuilt while it runs does not run them again.
+  defp lifecycle(plan, adapter, context, checks, opts) do
+    case Checks.phase(checks, :startup) do
+      {:ok, checks} ->
+        with {:ok, run} <- execute(open(plan, adapter, context, checks, opts)) do
+          case Checks.phase(run.checks, :teardown) do
+            {:ok, _checks} -> {:ok, run}
+            {:error, reason} -> {:error, :teardown, reason, nil, run}
+          end
+        end
+
+      {:error, reason} ->
+        {:error, :startup, reason, nil, %{plan: plan, taken: []}}
+    end
+  end
 
   # Calls `fun` with a context the adapter set up, and tears it down after.
   defp with_context(adapter, config, fun) do
