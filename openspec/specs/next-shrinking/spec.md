@@ -8,7 +8,7 @@ It defines how the new engine shrinks a failing plan: the search for a smaller p
 
 Words used here: a shrink run is one candidate plan executed during the shrink. The original is the first failing plan, kept on the failure as `failure.original`. A difference is the reason `{:events_differ, leaf_key, predicted, real}`, and its kind is count (the number of events differs), module (an event's module differs) or fields (an event's fields differ).
 
-Reference DRs: DR-069 (Shrinking on the Journal), DR-079 (Shrink Step Alternatives), DR-086 (Startup, Teardown and Listed Checks), DR-089 (Shrink Budget Default and Time Limit)
+Reference DRs: DR-069 (Shrinking on the Journal), DR-079 (Shrink Step Alternatives), DR-086 (Startup, Teardown and Listed Checks), DR-089 (Shrink Budget Default and Time Limit), DR-090 (A Shrink Holds Each Plan Once)
 
 ## Requirements
 
@@ -121,3 +121,17 @@ A failure at startup SHALL shrink to a plan of no steps that still fails at star
 - **GIVEN** a model whose original failure is a check at a step, and whose smaller plans fail at teardown
 - **WHEN** the run shrinks
 - **THEN** the final failure SHALL still be the check at a step
+
+### Requirement: A Shrink Always Ends
+
+A shrink SHALL end on every plan, with `:done`, `:cap` or `:time`, and SHALL build a bounded number of plans between two shrink runs. Within one shrink, the shrinker SHALL hold a plan as the best at most once: an execution whose plan as run is the plan held, or a plan held earlier in the shrink, SHALL NOT be adopted (DR-090).
+
+#### Scenario: A plan as run that equals the plan held
+- **GIVEN** a model whose claim lists two outcomes, with contention, and seeds on which a block removal leaves a recorded outcome stale so that a candidate's plan as run equals the plan held
+- **WHEN** each seed runs with the default options, with `max_shrink_runs: 25`, and with `max_shrink_time` on a test clock
+- **THEN** every shrink SHALL return within the run budget, end as `:done`, `:cap` or `:time`, and its journal SHALL replay to the same failure (`test/property_damage/next/shrink_always_returns_test.exs`)
+
+#### Scenario: An execution that always answers the plan held
+- **GIVEN** a shrinker whose every execution answers the failure of the plan held, as the plan as run
+- **WHEN** the shrinker searches with a budget of 25 runs
+- **THEN** it SHALL return `:done` with the plan held, within the budget (`test/property_damage/next/shrink_search_unit_test.exs`)

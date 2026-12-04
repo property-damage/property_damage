@@ -1,6 +1,6 @@
 # DR-069: The Shrinker Edits the Journal, and Generation Rebuilds Each Candidate
 
-**Status:** Accepted. Amended by DR-085: a failing candidate is held as its plan as run, the plan rebuilt after a leaf took another listed outcome, and the shrinker edits no outcome entry. Amended by DR-089: `max_shrink_runs` defaults to 500, and the shrink can stop on a time limit, `max_shrink_time`.
+**Status:** Accepted. Amended by DR-085: a failing candidate is held as its plan as run, the plan rebuilt after a leaf took another listed outcome, and the shrinker edits no outcome entry. Amended by DR-089: `max_shrink_runs` defaults to 500, and the shrink can stop on a time limit, `max_shrink_time`. Amended by DR-090: a candidate that fails the same way is adopted only when its plan as run was not held earlier in the shrink, so every shrink ends.
 **Date:** 2026-11-22
 
 ## Context

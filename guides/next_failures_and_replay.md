@@ -656,7 +656,8 @@ shrank the failing plan, each a
 [shrink run](next_getting_started.md#shrink-and-shrink-run). It is 0 when
 nothing was shrunk.
 
-The shrink stops on its own when it finds no smaller plan to try. Two
+The shrink stops on its own when it finds no smaller plan to try, and it
+always stops: within one shrink it never keeps the same plan twice. Two
 options of `PropertyDamage.Next.run/1` stop it sooner:
 
 - `max_shrink_runs`: the most shrink runs, the number `Shrink runs: N`

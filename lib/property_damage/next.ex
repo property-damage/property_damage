@@ -443,8 +443,10 @@ defmodule PropertyDamage.Next do
   smallest plan generation allows, since no step affects it. The shrink's
   executions compare events, and take other listed outcomes, as the run does;
   a candidate that fails is held as its plan as run, so the recorded outcomes
-  stay in every later candidate. The same run gives the same final plan and
-  the same number of shrink runs.
+  stay in every later candidate. Within one shrink a plan is kept at most
+  once, so a candidate whose plan as run was kept before is not kept again,
+  and every shrink ends. The same run gives the same final plan and the
+  same number of shrink runs.
 
   Options:
 

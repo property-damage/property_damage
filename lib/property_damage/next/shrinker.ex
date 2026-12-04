@@ -128,6 +128,31 @@ defmodule PropertyDamage.Next.Shrinker do
   # Within one round a plan is executed at most once: a candidate whose
   # rebuilt plan the round already executed takes that execution's answer.
   #
+  # Within one shrink a plan is held as the best at most once. An execution
+  # whose plan as run is the plan held now, or one held earlier in this
+  # shrink, the plan it started from included, is not adopted: the
+  # candidate answers as one that does not fail the same way, so the
+  # moved-bound retry still runs and pass 3a reads it as not kept. Plans are
+  # told apart by `plan_id/1`. The rule holds at every adoption: a single
+  # edit, its retry, and pass 3a's candidates and fewest-kept fallback.
+  # Without it, an edit can leave a recorded outcome stale; the system
+  # answers the other outcome, the plan as run brings back the step the edit
+  # withdrew and equals the plan held, and the round's memo answers the
+  # next candidate with that same plan again and again, spending no run.
+  #
+  # So every shrink ends. Each adoption holds a new plan as run, and each
+  # plan as run comes from an execution, so a shrink adopts at most as many
+  # plans as it executes. For one held plan, each pass makes a bounded
+  # number of candidates: a block pass moves on after every candidate it
+  # does not adopt, a bisection halves its interval at every candidate,
+  # QuickXplain splits a fixed list, the tree walk marks each key done and
+  # tries each child of a node once, and the passes after a stable round
+  # try finite lists. The rounds, `until_stable/2` and a restart after a
+  # stable round repeat only after an adoption. So the plans built between
+  # two executions are bounded, and the run and time limits, checked before
+  # each execution, stop the search. The closing execution in `finish/1`
+  # needs no rule: its result is returned, not searched from.
+  #
   # The final journal drops what the search kept: each withdrawn slot's
   # pick becomes `{:empty}` and its other entries go, so the journal holds
   # exactly its plan's draws. The plan it rebuilds is executed once more,
@@ -234,6 +259,7 @@ defmodule PropertyDamage.Next.Shrinker do
       lowering: nil,
       alone: %{},
       ran: %{},
+      held: MapSet.new([plan_id(best.plan)]),
       kept_search: nil
     }
 
@@ -550,10 +576,10 @@ defmodule PropertyDamage.Next.Shrinker do
         state = %{state | kept_search: nil}
 
         case {memo[MapSet.new(kept)], fewest} do
-          {{:failed, failure}, _fewest} -> {true, kept, %{state | best: failure}}
+          {{:failed, failure}, _fewest} -> {true, kept, hold(state, failure)}
           {:same, _fewest} -> {false, kept, state}
           {_refused, nil} -> {false, values, state}
-          {_refused, {smaller, failure}} -> {true, smaller, %{state | best: failure}}
+          {_refused, {smaller, failure}} -> {true, smaller, hold(state, failure)}
         end
     end
   end
@@ -561,7 +587,7 @@ defmodule PropertyDamage.Next.Shrinker do
   # When the run budget ends inside pass 3a, its failing candidate with the
   # fewest kept values is adopted.
   defp adopt_fewest_kept(%{kept_search: %{fewest: {_kept, failure}}} = state),
-    do: %{state | best: failure, kept_search: nil}
+    do: %{hold(state, failure) | kept_search: nil}
 
   defp adopt_fewest_kept(state), do: state
 
@@ -665,7 +691,7 @@ defmodule PropertyDamage.Next.Shrinker do
 
     case result do
       {:error, step, reason} = failed ->
-        if same_way?(failed, state.kept_search.base),
+        if same_way?(failed, state.kept_search.base) and not held?(state, ran),
           do: {{:failed, adopted(state, plan, drawn, ran, step, reason)}, state},
           else: {:passed, state}
 
@@ -1085,8 +1111,8 @@ defmodule PropertyDamage.Next.Shrinker do
 
     case result do
       {:error, step, reason} = failed ->
-        if same_way?(failed, state.best),
-          do: {true, %{state | best: adopted(state, plan, drawn, ran, step, reason)}},
+        if same_way?(failed, state.best) and not held?(state, ran),
+          do: {true, hold(state, adopted(state, plan, drawn, ran, step, reason))},
           else: retry(state, journal, plan, retry?)
 
       _passed ->
@@ -1155,6 +1181,16 @@ defmodule PropertyDamage.Next.Shrinker do
   end
 
   defp plan_id(plan), do: {plan.steps, plan.schedule}
+
+  # Whether the plan as run `ran` was held as the best earlier in this
+  # shrink, the plan held now and the plan the shrink started from
+  # included. Such an execution is not adopted: it answers as a candidate
+  # that does not fail the same way.
+  defp held?(state, ran), do: MapSet.member?(state.held, plan_id(ran))
+
+  # Makes `failure` the best and notes its plan as held.
+  defp hold(state, failure),
+    do: %{state | best: failure, held: MapSet.put(state.held, plan_id(failure.plan))}
 
   # A plan is the test case already held when its steps and its schedule
   # are those of `best`.
