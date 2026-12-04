@@ -135,7 +135,7 @@ The place takes one of six forms:
 
 `<step>` is a step key. `<leaf>` is a leaf key: `{step_key, n}` for the
 command at place `n`, counted from 0, among the commands of a step with
-alternatives. `<Command>` is the last part of the command module's name. The wallet run above prints the
+alternatives. `<Command>` is the last part of the module name of the command that failed: the leaf's command, not the step's drawn command. The wallet run above prints the
 first form. The second form needs a step with
 [alternatives](next_getting_started.md#alternative), which sends several
 commands:
@@ -497,6 +497,11 @@ system did answer differently by an assign, the simulator could not
 predict that answer. Move such data into the command's fields, where the
 simulator sees it.
 
+Only the failing leaf's assigns print. `failure.plan` holds the assigns
+of every step, each as drawn, such as `true`, not a generator: the
+`assigns` of a step without alternatives, and the `assigns` of each of
+the `leaves` of a step with alternatives (`PropertyDamage.Next.Step`).
+
 `failure.sent_assigns` holds the same map, whenever the failing leaf was
 sent and then failed: by a difference of events or by a failed check. It
 is `%{}` when that leaf received no assigns, and `nil` for any other
@@ -627,7 +632,9 @@ Commands of the two lanes, ... ran at the same time: ... So PropertyDamage tried
 drawn command. A step with alternatives sends several commands, its
 [leaves](next_getting_started.md#leaf), and lists them below its own line, indented further, in the order
 they ran, each with its leaf key and its command. The wallet's steps have
-no alternatives, so each is one leaf and has no line below it.
+no alternatives, so each is one leaf and has no line below it. A step
+with alternatives that picked `parent()` sends its own command as its one
+leaf, and still lists that leaf below its line, under the step's key.
 [Which command failed, and in what order](expansions.md#which-command-failed-and-in-what-order)
 shows a step with two leaves under `Steps`:
 

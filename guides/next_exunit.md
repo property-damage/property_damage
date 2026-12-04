@@ -435,6 +435,10 @@ defmodule Wallet.RegressionTest do
 end
 ```
 
+`replay/2` takes the same `config:` as `run/1`, so a test that replays a
+journal passes the adapter config the run used (see
+[Replay it](next_failures_and_replay.md#replay-it)).
+
 Run only that test file:
 
 ```bash
